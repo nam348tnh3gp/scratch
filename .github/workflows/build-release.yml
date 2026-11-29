@@ -53,10 +53,12 @@ jobs:
           curl -fsSL "https://api.github.com/repos/termux/termux-packages/contents/packages/busybox" -o "$TERMUX_RAW/pkg_meta.json" || true
           if [ -s "$TERMUX_RAW/pkg_meta.json" ]; then
             TERMUX_RAW="$TERMUX_RAW" python3 - << 'PYEOF'
-import json, urllib.request, os
+import json
+import os
+import urllib.request
 
-meta_path = os.environ["TERMUX_RAW"] + "/pkg_meta.json"
-out_dir = os.environ["TERMUX_RAW"] + "/patches"
+meta_path = os.path.join(os.environ["TERMUX_RAW"], "pkg_meta.json")
+out_dir = os.path.join(os.environ["TERMUX_RAW"], "patches")
 with open(meta_path, "r", encoding="utf-8") as f:
     items = json.load(f)
 for item in items:
@@ -269,9 +271,9 @@ PYEOF
       - name: Build Release APK
         env:
           RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD != '' && secrets.RELEASE_STORE_PASSWORD || 'scratchpass' }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_ALIAS || 'scratch' }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD != '' && secrets.RELEASE_KEY_PASSWORD || 'scratchpass' }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || 'scratchpass' }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || 'scratch' }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || 'scratchpass' }}
         run: gradle assembleRelease --stacktrace
 
       - name: Verify APK signature
