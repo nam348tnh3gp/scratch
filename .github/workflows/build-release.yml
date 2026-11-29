@@ -20,7 +20,7 @@ jobs:
 
       - name: Setup Android SDK & NDK
         run: |
-          SDK_ROOT="$PWD/android-sdk"
+          SDK_ROOT="$GITHUB_WORKSPACE/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools"
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q commandlinetools-linux-11076708_latest.zip -d "$SDK_ROOT/cmdline-tools"
@@ -40,15 +40,15 @@ jobs:
       - name: Build BusyBox & spm packages for 4 ABIs
         run: |
           BB_VER=1.36.1
-          NDK_HOME="${ANDROID_NDK_HOME:-$PWD/android-sdk/ndk/26.3.11579264}"
+          NDK_HOME="${ANDROID_NDK_HOME:-$GITHUB_WORKSPACE/android-sdk/ndk/26.3.11579264}"
           TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          WORK_DIR="$PWD/.bb-build"
-          rm -rf "$WORK_DIR" "$PWD/app/src/main/assets" "$PWD/spm-repo"
-          mkdir -p "$WORK_DIR/src" "$PWD/app/src/main/assets" "$PWD/spm-repo"
+          WORK_DIR="$GITHUB_WORKSPACE/.bb-build"
+          rm -rf "$WORK_DIR" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
+          mkdir -p "$WORK_DIR/src" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
 
           wget -qO- "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" | tar -xjf - --strip-components=1 -C "$WORK_DIR/src"
 
-          cat << 'SPM_ASSET' > "$PWD/app/src/main/assets/spm"
+          cat << 'SPM_ASSET' > "$GITHUB_WORKSPACE/app/src/main/assets/spm"
           #!/bin/sh
           set -eu
 
@@ -89,7 +89,8 @@ jobs:
 
             echo "Tải $name $ver ..."
             fetch "$file" "$CACHE/$file" || die "tải thất bại: $file"
-            echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1               || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
+            echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1 \
+              || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
 
             tmp="$DB/new.list"
             tar -tzf "$CACHE/$file" | sed 's|^\./||' | grep -v '/$' | grep -v '^$' | sort > "$tmp" || true
@@ -158,15 +159,15 @@ jobs:
             *)       usage ;;
           esac
           SPM_ASSET
-          chmod 755 "$PWD/app/src/main/assets/spm"
+          chmod 755 "$GITHUB_WORKSPACE/app/src/main/assets/spm"
 
           build_abi() {
             local ABI="$1"
             local CC_BIN="$2"
             local B_DIR="$WORK_DIR/build_$ABI"
             local STAGE_DIR="$WORK_DIR/stage_$ABI"
-            local ASSET_ABI_DIR="$PWD/app/src/main/assets/$ABI"
-            local REPO_ABI_DIR="$PWD/spm-repo/$ABI"
+            local ASSET_ABI_DIR="$GITHUB_WORKSPACE/app/src/main/assets/$ABI"
+            local REPO_ABI_DIR="$GITHUB_WORKSPACE/spm-repo/$ABI"
 
             echo "🔨 Building BusyBox $BB_VER for $ABI ($CC_BIN)..."
             rm -rf "$B_DIR" "$STAGE_DIR"
@@ -190,19 +191,18 @@ jobs:
 
             mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR"
             cp busybox "$STAGE_DIR/bin/busybox"
-            cp "$PWD/app/src/main/assets/spm" "$STAGE_DIR/bin/spm"
+            cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$STAGE_DIR/bin/spm"
             chmod 755 "$STAGE_DIR/bin/busybox" "$STAGE_DIR/bin/spm"
 
             cp "$STAGE_DIR/bin/busybox" "$ASSET_ABI_DIR/busybox"
-            cp "$PWD/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
+            cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
             chmod 755 "$ASSET_ABI_DIR/busybox" "$ASSET_ABI_DIR/spm"
 
             local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
             tar -czf "$REPO_ABI_DIR/$PKG_NAME" --owner=0 --group=0 -C "$STAGE_DIR" .
             local SUM
             SUM=$(sha256sum "$REPO_ABI_DIR/$PKG_NAME" | cut -d' ' -f1)
-            printf "busybox|%s-1|%s|%s|
-" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
+            printf "busybox|%s-1|%s|%s|\n" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
 
             cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
             cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
@@ -214,7 +214,7 @@ jobs:
           build_abi "x86_64"      "x86_64-linux-android24-clang"
           build_abi "x86"         "i686-linux-android24-clang"
 
-          find "$PWD/app/src/main/assets" -type f | sort
+          find "$GITHUB_WORKSPACE/app/src/main/assets" -type f | sort
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -224,9 +224,9 @@ jobs:
       - name: Build Release APK
         env:
           RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || 'scratchpass' }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || 'scratch' }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || 'scratchpass' }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD != '' && secrets.RELEASE_STORE_PASSWORD || 'scratchpass' }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_ALIAS || 'scratch' }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD != '' && secrets.RELEASE_KEY_PASSWORD || 'scratchpass' }}
         run: gradle assembleRelease --stacktrace
 
       - name: Verify APK signature
