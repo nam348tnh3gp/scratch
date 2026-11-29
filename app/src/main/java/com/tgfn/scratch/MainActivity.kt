@@ -30,6 +30,12 @@ class MainActivity : AppCompatActivity() {
     private val hardRootfs = "/data/data/$appPkg/files/rootfs"
     private val hardHome = "/data/data/$appPkg/files/home"
 
+    private val nativeLibDir: String
+        get() = applicationInfo.nativeLibraryDir
+
+    private val nativeBusyboxPath: String
+        get() = "$nativeLibDir/libbusybox.so"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -38,12 +44,14 @@ class MainActivity : AppCompatActivity() {
 
         val logView = TextView(this).apply {
             text = buildString {
-                append("Welcome to tgfn scratch!\n\n")
-                append("ABI    : $detectedAbi\n")
-                append("PREFIX : $hardPrefix\n")
-                append("ROOTFS : $hardRootfs\n")
-                append("HOME   : $hardHome\n")
-                append("----------------------------------------\n")
+                append("Welcome to tgfn scratch (Termux native runner)!\n\n")
+                append("ABI        : $detectedAbi\n")
+                append("NATIVE_LIB : $nativeLibDir\n")
+                append("BUSYBOX    : $nativeBusyboxPath\n")
+                append("PREFIX     : $hardPrefix\n")
+                append("ROOTFS     : $hardRootfs\n")
+                append("HOME       : $hardHome\n")
+                append("--------------------------------------------------\n")
             }
             textSize = 13f
             typeface = Typeface.MONOSPACE
@@ -74,10 +82,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val quickCmds = listOf(
-            "ls bin" to "ls -la \$PREFIX/bin",
-            "applets" to "busybox --list | tr '\\n' ' '; echo",
+            "bb list" to "bb --list | tr '\n' ' '; echo",
+            "spm update" to "spm update",
+            "spm upgrade" to "spm upgrade",
             "spm list" to "spm list",
-            "uname" to "uname -a",
+            "ls usr" to "ls -la \$PREFIX/bin \$PREFIX/var/lib/spm \$PREFIX/var/cache/spm",
             "clear" to "__CLEAR__",
             "^C" to "__CTRL_C__"
         )
@@ -122,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val inputEdit = EditText(this).apply {
-            hint = "command..."
+            hint = "command (vd: spm update, bb uname -a)..."
             textSize = 14f
             typeface = Typeface.MONOSPACE
             setTextColor(0xFFFFFFFF.toInt())
@@ -219,31 +228,11 @@ class MainActivity : AppCompatActivity() {
                 input.copyTo(output)
             }
         }
+        destFile.setReadable(true, false)
         if (executable) {
             destFile.setExecutable(true, false)
         }
         return true
-    }
-
-    private fun createBusyboxApplets(binDir: File, busyboxFile: File) {
-        if (!busyboxFile.exists() || !busyboxFile.canExecute()) return
-        try {
-            val proc = ProcessBuilder(busyboxFile.absolutePath, "--list").start()
-            val applets = proc.inputStream.bufferedReader().readLines()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it != "busybox" }
-            proc.waitFor()
-            for (applet in applets) {
-                val linkFile = File(binDir, applet)
-                if (!linkFile.exists()) {
-                    try {
-                        Runtime.getRuntime().exec(arrayOf("ln", "-sf", "busybox", linkFile.absolutePath)).waitFor()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
     }
 
     private fun bootstrapRootfsAndSpm(abi: String) {
@@ -269,6 +258,7 @@ class MainActivity : AppCompatActivity() {
             "$hardPrefix/etc/spm",
             "$hardPrefix/var/lib/spm/installed",
             "$hardPrefix/var/cache/spm",
+            "$hardPrefix/var/repo",
             "$hardPrefix/tmp",
             hardHome
         ).forEach { path ->
@@ -325,8 +315,7 @@ install_one() {
 
   echo "Tải ${'$'}name ${'$'}ver ..."
   fetch "${'$'}file" "${'$'}CACHE/${'$'}file" || die "tải thất bại: ${'$'}file"
-  echo "${'$'}sum  ${'$'}CACHE/${'$'}file" | sha256sum -c - >/dev/null 2>&1 \
-    || { rm -f "${'$'}CACHE/${'$'}file"; die "sai checksum: ${'$'}file"; }
+  echo "${'$'}sum  ${'$'}CACHE/${'$'}file" | sha256sum -c - >/dev/null 2>&1     || { rm -f "${'$'}CACHE/${'$'}file"; die "sai checksum: ${'$'}file"; }
 
   tmp="${'$'}DB/new.list"
   tar -tzf "${'$'}CACHE/${'$'}file" | sed 's|^\./||' | grep -v '/$' | grep -v '^$' | sort > "${'$'}tmp" || true
@@ -398,22 +387,28 @@ esac
 
         val prefixSpm = File("$hardPrefix/bin/spm")
         prefixSpm.writeText(fallbackSpm)
+        prefixSpm.setReadable(true, false)
         prefixSpm.setExecutable(true, false)
         extractAssetPath("$abi/spm", prefixSpm, executable = true)
 
-        val prefixBusybox = File("$hardPrefix/bin/busybox")
-        if (extractAssetPath("$abi/busybox", prefixBusybox, executable = true)) {
-            val rootfsBusybox = File("$hardRootfs/bin/busybox")
-            prefixBusybox.copyTo(rootfsBusybox, overwrite = true).setExecutable(true, false)
-            createBusyboxApplets(File("$hardPrefix/bin"), prefixBusybox)
-            createBusyboxApplets(File("$hardRootfs/bin"), rootfsBusybox)
+        val indexFile = File("$hardPrefix/var/lib/spm/index")
+        extractAssetPath("$abi/spm-index", indexFile, executable = false)
+        if (!indexFile.exists()) {
+            indexFile.writeText("busybox|1.36.1-1|busybox-1.36.1-1.tar.gz||\n")
         }
 
-        extractAssetPath("$abi/spm-index", File("$hardPrefix/var/lib/spm/index"), executable = false)
-        extractAssetPath("$abi/busybox-pkg.tar.gz", File("$hardPrefix/var/cache/spm/busybox-1.36.1-1.tar.gz"), executable = false)
+        val cachedPkg = File("$hardPrefix/var/cache/spm/busybox-1.36.1-1.tar.gz")
+        extractAssetPath("$abi/busybox-pkg.tar.gz", cachedPkg, executable = false)
+        if (cachedPkg.exists()) {
+            cachedPkg.copyTo(File("$hardPrefix/var/repo/busybox-1.36.1-1.tar.gz"), overwrite = true)
+        }
+        if (indexFile.exists()) {
+            indexFile.copyTo(File("$hardPrefix/var/repo/index"), overwrite = true)
+        }
 
         val rootfsSpm = File("$hardRootfs/usr/bin/spm")
         rootfsSpm.writeText(prefixSpm.readText())
+        rootfsSpm.setReadable(true, false)
         rootfsSpm.setExecutable(true, false)
     }
 
@@ -429,15 +424,35 @@ esac
                 env["ROOTFS"] = hardRootfs
                 env["HOME"] = hardHome
                 env["TMPDIR"] = "$hardPrefix/tmp"
+                env["NATIVE_LIB"] = nativeLibDir
+                env["BUSYBOX_BIN"] = nativeBusyboxPath
                 env["PATH"] = "$hardPrefix/bin:$hardPrefix/sbin:/system/bin:/system/xbin"
-                env["LD_LIBRARY_PATH"] = "$hardPrefix/lib"
+                env["LD_LIBRARY_PATH"] = "$nativeLibDir:$hardPrefix/lib"
                 env["TERM"] = "xterm-256color"
 
                 val proc = pb.start()
                 process = proc
+                val bw = BufferedWriter(OutputStreamWriter(proc.outputStream))
                 synchronized(writerLock) {
-                    writer = BufferedWriter(OutputStreamWriter(proc.outputStream))
+                    writer = bw
                 }
+
+                bw.write(
+                    """
+                    bb() {
+                      if [ -x "$nativeBusyboxPath" ]; then
+                        "$nativeBusyboxPath" "${'$'}@"
+                      else
+                        sh "$hardPrefix/bin/busybox" "${'$'}@"
+                      fi
+                    }
+                    spm() {
+                      sh "$hardPrefix/bin/spm" "${'$'}@"
+                    }
+                    """.trimIndent()
+                )
+                bw.newLine()
+                bw.flush()
 
                 BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                     var line: String?
