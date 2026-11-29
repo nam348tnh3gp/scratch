@@ -4,26 +4,56 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 class MainActivity : AppCompatActivity() {
-    private val executor = Executors.newSingleThreadExecutor()
-    private val writerLock = Any()
-    private var process: Process? = null
-    private var writer: BufferedWriter? = null
+
+    /** Một phiên shell: tiến trình sh riêng + màn hình log riêng + một tab. */
+    private class Session(
+        val id: Int,
+        val logView: TextView,
+        val scrollView: ScrollView,
+        val tab: Button
+    ) {
+        // Mỗi phiên có luồng ghi riêng để một phiên bị nghẽn không làm đơ các phiên khác.
+        val executor: ExecutorService = Executors.newSingleThreadExecutor()
+        val lock = Any()
+        @Volatile var process: Process? = null
+        @Volatile var writer: BufferedWriter? = null
+        @Volatile var closed = false
+    }
+
+    private val sessions = mutableListOf<Session>()
+    private var current: Session? = null
+    private var nextId = 1
+    private var abi = "arm64-v8a"
+
+    private lateinit var contentHolder: FrameLayout
+    private lateinit var tabStrip: LinearLayout
+    private lateinit var tabScroll: HorizontalScrollView
+    private lateinit var inputEdit: EditText
+
+    // Chuỗi escape "xoá màn hình" (vd: `bb clear` in ESC[H ESC[J) và các chuỗi CSI khác.
+    private val clearSeq = Regex("\u001B\\[[0-3]?J")
+    private val csiSeq = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
 
     private val appPkg = "com.tgfn.scratch"
     private val hardPrefix = "/data/data/$appPkg/files/usr"
@@ -36,42 +66,72 @@ class MainActivity : AppCompatActivity() {
     private val nativeBusyboxPath: String
         get() = "$nativeLibDir/libbusybox.so"
 
+    private fun Button.compact() {
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = 0
+        minimumHeight = 0
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val detectedAbi = resolveSupportedAbi()
-        bootstrapRootfsAndSpm(detectedAbi)
+        abi = resolveSupportedAbi()
+        bootstrapRootfsAndSpm(abi)
 
-        val logView = TextView(this).apply {
-            text = buildString {
-                append("Welcome to tgfn scratch (Termux native runner)!\n\n")
-                append("ABI        : $detectedAbi\n")
-                append("NATIVE_LIB : $nativeLibDir\n")
-                append("BUSYBOX    : $nativeBusyboxPath\n")
-                append("PREFIX     : $hardPrefix\n")
-                append("ROOTFS     : $hardRootfs\n")
-                append("HOME       : $hardHome\n")
-                append("--------------------------------------------------\n")
-            }
-            textSize = 13f
-            typeface = Typeface.MONOSPACE
-            setTextColor(0xFFF0F0F0.toInt())
-            setLineSpacing(4f, 1.15f)
-            setTextIsSelectable(true)
-            setPadding(16, 16, 16, 24)
-        }
-
-        val scrollView = ScrollView(this).apply {
+        // ---- Thanh tab phiên: [sh 1][sh 2]...  [+] ----
+        contentHolder = FrameLayout(this).apply {
             setBackgroundColor(0xFF000000.toInt())
-            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             )
-            addView(logView)
         }
 
+        tabStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+            addView(tabStrip)
+        }
+
+        val addBtn = Button(this).apply {
+            text = "+"
+            textSize = 16f
+            isAllCaps = false
+            isFocusable = false
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF238636.toInt())
+            compact()
+            minWidth = 72
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = 8
+            }
+            setOnClickListener { addSession() }
+        }
+
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF0D1117.toInt())
+            setPadding(10, 6, 10, 6)
+            addView(tabScroll)
+            addView(addBtn)
+        }
+
+        // ---- Thanh lệnh nhanh ----
         val quickBar = HorizontalScrollView(this).apply {
             setBackgroundColor(0xFF121212.toInt())
             setPadding(10, 6, 10, 6)
@@ -96,6 +156,8 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 textSize = 11f
                 isAllCaps = false
+                // Nút không được giành focus của ô nhập lệnh.
+                isFocusable = false
                 typeface = Typeface.MONOSPACE
                 setTextColor(0xFFE6EDF3.toInt())
                 setBackgroundColor(0xFF21262D.toInt())
@@ -107,13 +169,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 layoutParams = lp
                 setOnClickListener {
-                    when (cmd) {
-                        "__CLEAR__" -> {
-                            logView.text = ""
-                            scrollView.scrollTo(0, 0)
+                    val s = current
+                    if (s != null) {
+                        when (cmd) {
+                            "__CLEAR__" -> clearLog(s)
+                            "__CTRL_C__" -> sendInterrupt(s)
+                            else -> sendCommand(s, cmd)
                         }
-                        "__CTRL_C__" -> sendInterrupt(logView, scrollView)
-                        else -> sendCommand(cmd, logView, scrollView)
                     }
                 }
             }
@@ -121,6 +183,7 @@ class MainActivity : AppCompatActivity() {
         }
         quickBar.addView(quickRow)
 
+        // ---- Ô nhập lệnh ----
         val promptView = TextView(this).apply {
             text = "~ $ "
             textSize = 14f
@@ -130,7 +193,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(8, 0, 6, 0)
         }
 
-        val inputEdit = EditText(this).apply {
+        inputEdit = EditText(this).apply {
             hint = "command (vd: spm update, bb uname -a)..."
             textSize = 14f
             typeface = Typeface.MONOSPACE
@@ -150,6 +213,7 @@ class MainActivity : AppCompatActivity() {
         val runBtn = Button(this).apply {
             text = "⏎"
             textSize = 14f
+            isFocusable = false
             typeface = Typeface.MONOSPACE
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFF1F6FEB.toInt())
@@ -176,30 +240,38 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF000000.toInt())
             setPadding(0, 48, 0, 0)
-            addView(scrollView)
+            addView(tabBar)
+            addView(contentHolder)
             addView(quickBar)
             addView(inputRow)
         }
 
         setContentView(root)
-        startShell(logView, scrollView)
 
-        val submitAction = {
-            val cmd = inputEdit.text.toString()
-            if (cmd.isNotBlank()) {
-                sendCommand(cmd, logView, scrollView)
-                inputEdit.text.clear()
-            }
-        }
-
-        runBtn.setOnClickListener { submitAction() }
+        runBtn.setOnClickListener { submitInput() }
         inputEdit.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                submitAction()
+                submitInput()
                 true
             } else {
                 false
             }
+        }
+
+        addSession()
+    }
+
+    /** Gửi dòng đang nhập tới phiên hiện tại, giữ nguyên focus ở ô nhập để gõ tiếp. */
+    private fun submitInput() {
+        val s = current ?: return
+        val cmd = inputEdit.text.toString()
+        if (cmd.isBlank()) return
+        inputEdit.text.clear()
+        inputEdit.requestFocus()
+        when (cmd.trim()) {
+            // `clear` gõ tay phải xoá log của app (sh Android không có terminal để hiểu nó).
+            "clear", "cls" -> clearLog(s)
+            else -> sendCommand(s, cmd)
         }
     }
 
@@ -412,7 +484,167 @@ esac
         rootfsSpm.setExecutable(true, false)
     }
 
-    private fun startShell(logView: TextView, scrollView: ScrollView) {
+    // ------------------------------------------------------------------
+    // Quản lý phiên
+    // ------------------------------------------------------------------
+
+    private fun addSession() {
+        if (sessions.size >= MAX_SESSIONS) {
+            Toast.makeText(this, "Tối đa $MAX_SESSIONS phiên", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val id = nextId++
+
+        val logView = TextView(this).apply {
+            text = buildString {
+                append("Welcome to tgfn scratch (Termux native runner)!\n\n")
+                append("SESSION    : sh $id\n")
+                append("ABI        : $abi\n")
+                append("NATIVE_LIB : $nativeLibDir\n")
+                append("BUSYBOX    : $nativeBusyboxPath\n")
+                append("PREFIX     : $hardPrefix\n")
+                append("ROOTFS     : $hardRootfs\n")
+                append("HOME       : $hardHome\n")
+                append("--------------------------------------------------\n")
+            }
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFFF0F0F0.toInt())
+            setLineSpacing(4f, 1.15f)
+            setTextIsSelectable(true)
+            setPadding(16, 16, 16, 24)
+        }
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            isFillViewport = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            addView(logView)
+        }
+
+        // Tự cuộn xuống cuối mỗi khi log dài thêm. Không dùng fullScroll(FOCUS_DOWN):
+        // hàm đó chuyển focus khỏi ô nhập lệnh (nguyên nhân phải chạm lại để gõ tiếp).
+        logView.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) {
+                scroll.scrollTo(0, bottom)
+            }
+        }
+
+        val tab = Button(this).apply {
+            text = "sh $id"
+            textSize = 12f
+            isAllCaps = false
+            isFocusable = false
+            typeface = Typeface.MONOSPACE
+            compact()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                rightMargin = 6
+            }
+        }
+
+        val s = Session(id, logView, scroll, tab)
+        tab.setOnClickListener { selectSession(s) }
+        tab.setOnLongClickListener {
+            confirmClose(s)
+            true
+        }
+
+        sessions.add(s)
+        tabStrip.addView(tab)
+        startShell(s)
+        selectSession(s)
+    }
+
+    private fun selectSession(s: Session) {
+        current = s
+        contentHolder.removeAllViews()
+        contentHolder.addView(s.scrollView)
+        sessions.forEach { styleTab(it, it === s) }
+        tabScroll.post { tabScroll.smoothScrollTo(s.tab.left, 0) }
+        s.scrollView.post { s.scrollView.scrollTo(0, s.logView.bottom) }
+    }
+
+    private fun styleTab(s: Session, selected: Boolean) {
+        s.tab.setBackgroundColor(if (selected) 0xFF1F6FEB.toInt() else 0xFF21262D.toInt())
+        s.tab.setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xFF8B949E.toInt())
+    }
+
+    private fun confirmClose(s: Session) {
+        AlertDialog.Builder(this)
+            .setTitle("Đóng sh ${s.id}?")
+            .setMessage("Tiến trình shell của phiên này sẽ bị dừng.")
+            .setPositiveButton("Đóng") { _, _ -> closeSession(s) }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun closeSession(s: Session) {
+        val idx = sessions.indexOf(s)
+        if (idx < 0) return
+        destroySession(s)
+        sessions.removeAt(idx)
+        tabStrip.removeView(s.tab)
+        if (sessions.isEmpty()) {
+            // Luôn giữ ít nhất một phiên.
+            addSession()
+        } else if (current === s) {
+            selectSession(sessions[minOf(idx, sessions.size - 1)])
+        }
+    }
+
+    private fun destroySession(s: Session) {
+        s.closed = true
+        s.executor.shutdownNow()
+        // Làm ở luồng nền: đóng pipe có thể phải chờ khoá nếu đang kẹt ghi.
+        Thread({
+            try {
+                s.process?.destroy()
+            } catch (_: Exception) {
+            }
+            try {
+                synchronized(s.lock) {
+                    s.writer?.close()
+                    s.writer = null
+                }
+            } catch (_: Exception) {
+            }
+        }, "scratch-close-${s.id}").start()
+    }
+
+    // ------------------------------------------------------------------
+    // Log
+    // ------------------------------------------------------------------
+
+    private fun clearLog(s: Session) {
+        s.logView.text = ""
+        s.scrollView.scrollTo(0, 0)
+    }
+
+    /** Thêm text vào log của phiên (gọi trên luồng UI). Hiểu lệnh xoá màn hình, bỏ các escape khác. */
+    private fun appendLog(s: Session, raw: String) {
+        var text = raw
+        val lastClear = clearSeq.findAll(text).lastOrNull()
+        if (lastClear != null) {
+            s.logView.text = ""
+            text = text.substring(lastClear.range.last + 1)
+        }
+        text = csiSeq.replace(text, "")
+        if (text.isNotEmpty()) {
+            s.logView.append(text)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Shell
+    // ------------------------------------------------------------------
+
+    private fun startShell(s: Session) {
         Thread({
             try {
                 val pb = ProcessBuilder("/system/bin/sh", "-")
@@ -431,107 +663,118 @@ esac
                 env["TERM"] = "xterm-256color"
 
                 val proc = pb.start()
-                process = proc
-                val bw = BufferedWriter(OutputStreamWriter(proc.outputStream))
-                synchronized(writerLock) {
-                    writer = bw
-                }
+                // Gán trước rồi mới kiểm tra closed, để destroySession luôn dừng được tiến trình này.
+                s.process = proc
+                if (s.closed) {
+                    // Phiên bị đóng trong lúc đang khởi động.
+                    proc.destroy()
+                } else {
+                    val bw = BufferedWriter(OutputStreamWriter(proc.outputStream))
 
-                bw.write(
-                    """
-                    bb() {
-                      if [ -x "$nativeBusyboxPath" ]; then
-                        "$nativeBusyboxPath" "${'$'}@"
-                      else
-                        sh "$hardPrefix/bin/busybox" "${'$'}@"
-                      fi
+                    // Định nghĩa hàm trước, rồi mới công bố writer để lệnh của người dùng không chen vào giữa.
+                    bw.write(
+                        """
+                        bb() {
+                          if [ -x "$nativeBusyboxPath" ]; then
+                            "$nativeBusyboxPath" "${'$'}@"
+                          else
+                            sh "$hardPrefix/bin/busybox" "${'$'}@"
+                          fi
+                        }
+                        spm() {
+                          sh "$hardPrefix/bin/spm" "${'$'}@"
+                        }
+                        """.trimIndent()
+                    )
+                    bw.newLine()
+                    bw.flush()
+                    synchronized(s.lock) {
+                        s.writer = bw
                     }
-                    spm() {
-                      sh "$hardPrefix/bin/spm" "${'$'}@"
-                    }
-                    """.trimIndent()
-                )
-                bw.newLine()
-                bw.flush()
 
-                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        val out = line ?: continue
-                        runOnUiThread {
-                            logView.append("$out\n")
-                            scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
+                    InputStreamReader(proc.inputStream).use { reader ->
+                        val buf = CharArray(4096)
+                        while (true) {
+                            val n = reader.read(buf)
+                            if (n < 0) break
+                            val chunk = String(buf, 0, n)
+                            runOnUiThread {
+                                if (!s.closed) appendLog(s, chunk)
+                            }
                         }
                     }
-                }
 
-                val exitCode = proc.waitFor()
-                runOnUiThread {
-                    logView.append("\n[Process exited with code $exitCode]\n")
-                    scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
+                    val exitCode = proc.waitFor()
+                    runOnUiThread {
+                        if (!s.closed) appendLog(s, "\n[Process exited with code $exitCode]\n")
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    logView.append("\n[Shell error: ${e.message}]\n")
+                    if (!s.closed) appendLog(s, "\n[Shell error: ${e.message}]\n")
                 }
             }
-        }, "scratch-shell-io").start()
+        }, "scratch-shell-io-${s.id}").start()
     }
 
-    private fun sendCommand(cmd: String, logView: TextView, scrollView: ScrollView) {
-        executor.execute {
-            try {
-                val outWriter = synchronized(writerLock) { writer }
-                if (outWriter == null) {
-                    runOnUiThread {
-                        logView.append("[Shell chưa sẵn sàng]\n")
+    private fun sendCommand(s: Session, cmd: String) {
+        try {
+            s.executor.execute {
+                try {
+                    val outWriter = synchronized(s.lock) { s.writer }
+                    if (outWriter == null) {
+                        runOnUiThread {
+                            if (!s.closed) appendLog(s, "[Shell chưa sẵn sàng]\n")
+                        }
+                    } else {
+                        runOnUiThread {
+                            if (!s.closed) appendLog(s, "~ $ $cmd\n")
+                        }
+                        synchronized(s.lock) {
+                            outWriter.write(cmd)
+                            outWriter.newLine()
+                            outWriter.flush()
+                        }
                     }
-                    return@execute
-                }
-                runOnUiThread {
-                    logView.append("~ $ $cmd\n")
-                    scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
-                }
-                synchronized(writerLock) {
-                    outWriter.write(cmd)
-                    outWriter.newLine()
-                    outWriter.flush()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    logView.append("[Send error: ${e.message}]\n")
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (!s.closed) appendLog(s, "[Send error: ${e.message}]\n")
+                    }
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            // Phiên đã đóng.
         }
     }
 
-    private fun sendInterrupt(logView: TextView, scrollView: ScrollView) {
-        executor.execute {
-            try {
-                val outWriter = synchronized(writerLock) { writer } ?: return@execute
-                runOnUiThread {
-                    logView.append("^C\n")
-                    scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
+    private fun sendInterrupt(s: Session) {
+        try {
+            s.executor.execute {
+                try {
+                    val outWriter = synchronized(s.lock) { s.writer }
+                    if (outWriter != null) {
+                        runOnUiThread {
+                            if (!s.closed) appendLog(s, "^C\n")
+                        }
+                        synchronized(s.lock) {
+                            outWriter.write("\u0003")
+                            outWriter.flush()
+                        }
+                    }
+                } catch (_: Exception) {
                 }
-                synchronized(writerLock) {
-                    outWriter.write("\u0003")
-                    outWriter.flush()
-                }
-            } catch (_: Exception) {
             }
+        } catch (_: RejectedExecutionException) {
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        try {
-            synchronized(writerLock) {
-                writer?.close()
-                writer = null
-            }
-            process?.destroy()
-        } catch (_: Exception) {
-        }
-        executor.shutdownNow()
+        sessions.forEach { destroySession(it) }
+        sessions.clear()
+    }
+
+    companion object {
+        private const val MAX_SESSIONS = 8
     }
 }
