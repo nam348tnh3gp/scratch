@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "tgfn-scratch"
+rootProject.name = "scratch"
 include(":app")

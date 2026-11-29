@@ -1,6 +1,7 @@
 package com.tgfn.scratch
 
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
@@ -29,10 +30,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        bootstrapRootfsAndSpm()
+        val detectedAbi = resolveSupportedAbi()
+        bootstrapRootfsAndSpm(detectedAbi)
 
         val logView = TextView(this).apply {
-            text = "tgfn scratch shell ready\nPREFIX=$hardPrefix\nROOTFS=$hardRootfs\n"
+            text = "tgfn scratch shell ready\nABI=$detectedAbi\nPREFIX=$hardPrefix\nROOTFS=$hardRootfs\n"
             textSize = 12.5f
             typeface = Typeface.MONOSPACE
             setTextColor(0xFFE2E8F0.toInt())
@@ -60,9 +62,9 @@ class MainActivity : AppCompatActivity() {
 
         val quickCmds = listOf(
             "prefix" to "echo \$PREFIX && ls -la \$PREFIX/bin",
-            "rootfs" to "ls -la \$ROOTFS",
+            "applets" to "busybox --list | head -n 20",
             "spm list" to "spm list",
-            "id" to "id && uname -a"
+            "uname" to "uname -a && getprop ro.product.cpu.abi 2>/dev/null || true"
         )
 
         quickCmds.forEach { (label, cmd) ->
@@ -76,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         quickBar.addView(quickRow)
 
         val inputEdit = EditText(this).apply {
-            hint = "Nhập lệnh shell (vd: spm update, spm list, ls \$PREFIX/bin)..."
+            hint = "Nhập lệnh shell (vd: busybox --list, spm list, ls \$PREFIX/bin)..."
             textSize = 13f
             typeface = Typeface.MONOSPACE
             layoutParams = LinearLayout.LayoutParams(
@@ -118,7 +120,59 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun bootstrapRootfsAndSpm() {
+    private fun resolveSupportedAbi(): String {
+        val supported = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        for (abi in Build.SUPPORTED_ABIS) {
+            if (abi in supported) return abi
+        }
+        return "arm64-v8a"
+    }
+
+    private fun assetExists(path: String): Boolean {
+        return try {
+            assets.open(path).close()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun extractAssetPath(assetPath: String, destFile: File, executable: Boolean): Boolean {
+        if (!assetExists(assetPath)) return false
+        destFile.parentFile?.mkdirs()
+        assets.open(assetPath).use { input ->
+            destFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (executable) {
+            destFile.setExecutable(true, false)
+        }
+        return true
+    }
+
+    private fun createBusyboxApplets(binDir: File, busyboxFile: File) {
+        if (!busyboxFile.exists() || !busyboxFile.canExecute()) return
+        try {
+            val proc = ProcessBuilder(busyboxFile.absolutePath, "--list").start()
+            val applets = proc.inputStream.bufferedReader().readLines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != "busybox" }
+            proc.waitFor()
+            for (applet in applets) {
+                val linkFile = File(binDir, applet)
+                if (!linkFile.exists()) {
+                    try {
+                        Runtime.getRuntime().exec(arrayOf("ln", "-sf", "busybox", linkFile.absolutePath)).waitFor()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun bootstrapRootfsAndSpm(abi: String) {
         listOf(
             "$hardRootfs/bin",
             "$hardRootfs/sbin",
@@ -157,9 +211,7 @@ class MainActivity : AppCompatActivity() {
             rootfsRepoFile.writeText("/repo\n")
         }
 
-        val spmScript = File("$hardPrefix/bin/spm")
-        spmScript.writeText(
-            """#!/bin/sh
+        val fallbackSpm = """#!/bin/sh
 set -eu
 
 APP_PREFIX="$hardPrefix"
@@ -269,12 +321,26 @@ case "\$cmd" in
   *)       usage ;;
 esac
 """
-        )
-        spmScript.setExecutable(true, false)
-        File("$hardRootfs/usr/bin/spm").apply {
-            writeText(spmScript.readText())
-            setExecutable(true, false)
+
+        val prefixSpm = File("$hardPrefix/bin/spm")
+        prefixSpm.writeText(fallbackSpm)
+        prefixSpm.setExecutable(true, false)
+        extractAssetPath("$abi/spm", prefixSpm, executable = true)
+
+        val prefixBusybox = File("$hardPrefix/bin/busybox")
+        if (extractAssetPath("$abi/busybox", prefixBusybox, executable = true)) {
+            val rootfsBusybox = File("$hardRootfs/bin/busybox")
+            prefixBusybox.copyTo(rootfsBusybox, overwrite = true).setExecutable(true, false)
+            createBusyboxApplets(File("$hardPrefix/bin"), prefixBusybox)
+            createBusyboxApplets(File("$hardRootfs/bin"), rootfsBusybox)
         }
+
+        extractAssetPath("$abi/spm-index", File("$hardPrefix/var/lib/spm/index"), executable = false)
+        extractAssetPath("$abi/busybox-pkg.tar.gz", File("$hardPrefix/var/cache/spm/busybox-1.36.1-1.tar.gz"), executable = false)
+
+        val rootfsSpm = File("$hardRootfs/usr/bin/spm")
+        rootfsSpm.writeText(prefixSpm.readText())
+        rootfsSpm.setExecutable(true, false)
     }
 
     private fun startShell(logView: TextView, scrollView: ScrollView) {
