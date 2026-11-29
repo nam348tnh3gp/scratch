@@ -394,13 +394,13 @@ esac
         val indexFile = File("$hardPrefix/var/lib/spm/index")
         extractAssetPath("$abi/spm-index", indexFile, executable = false)
         if (!indexFile.exists()) {
-            indexFile.writeText("busybox|1.36.1-1|busybox-1.36.1-1.tar.gz||\n")
+            indexFile.writeText("busybox|1.36.1-1|busybox_1.36.1-1_arm64.deb||\n")
         }
 
-        val cachedPkg = File("$hardPrefix/var/cache/spm/busybox-1.36.1-1.tar.gz")
-        extractAssetPath("$abi/busybox-pkg.tar.gz", cachedPkg, executable = false)
+        val cachedPkg = File("$hardPrefix/var/cache/spm/busybox_1.36.1-1_arm64.deb")
+        extractAssetPath("$abi/busybox-pkg.deb", cachedPkg, executable = false)
         if (cachedPkg.exists()) {
-            cachedPkg.copyTo(File("$hardPrefix/var/repo/busybox-1.36.1-1.tar.gz"), overwrite = true)
+            cachedPkg.copyTo(File("$hardPrefix/var/repo/busybox_1.36.1-1_arm64.deb"), overwrite = true)
         }
         if (indexFile.exists()) {
             indexFile.copyTo(File("$hardPrefix/var/repo/index"), overwrite = true)

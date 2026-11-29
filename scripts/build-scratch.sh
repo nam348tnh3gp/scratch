@@ -288,8 +288,23 @@ if command -v patchelf >/dev/null 2>&1; then
 fi
 
 mkdir -p "$REPO"; touch "$REPO/index"
-file="$name-$ver.tar.gz"
-tar -czf "$REPO/$file" --owner=0 --group=0 -C "$pack_root" .
+deb_arch="${SPM_DEB_ARCH:-arm64}"
+file="${name}_${ver}_${deb_arch}.deb"
+deb_tmp=$(mktemp -d "${TMPDIR:-/tmp}/spmdeb.XXXXXX")
+trap 'rm -rf "$deb_tmp"' EXIT
+mkdir -p "$deb_tmp/DEBIAN"
+printf "2.0\n" > "$deb_tmp/debian-binary"
+cat <<EOF > "$deb_tmp/DEBIAN/control"
+Package: $name
+Version: $ver
+Architecture: $deb_arch
+Maintainer: tgfn scratch
+Depends: $deps
+Description: $name package for com.tgfn.scratch
+EOF
+tar -czf "$deb_tmp/control.tar.gz" --owner=0 --group=0 -C "$deb_tmp/DEBIAN" .
+tar -czf "$deb_tmp/data.tar.gz" --owner=0 --group=0 -C "$pack_root" .
+ar rcs "$REPO/$file" "$deb_tmp/debian-binary" "$deb_tmp/control.tar.gz" "$deb_tmp/data.tar.gz"
 sum=$(sha256sum "$REPO/$file" | cut -d' ' -f1)
 { grep -v "^$name|" "$REPO/index" || true; echo "$name|$ver|$file|$sum|$deps"; } | sort > "$REPO/index.tmp"
 mv "$REPO/index.tmp" "$REPO/index"

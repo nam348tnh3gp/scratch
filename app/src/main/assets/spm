@@ -1,0 +1,216 @@
+#!/bin/sh
+set -eu
+
+APP_PREFIX="/data/data/com.tgfn.scratch/files/usr"
+CONF="$APP_PREFIX/etc/spm/repo"
+DB="$APP_PREFIX/var/lib/spm"
+CACHE="$APP_PREFIX/var/cache/spm"
+INDEX="$DB/index"
+mkdir -p "$DB/installed" "$CACHE"
+
+die() { echo "spm: $*" >&2; exit 1; }
+
+fetch() {
+  [ -s "$CONF" ] || die "chưa đặt repo: $CONF"
+  r=$(cat "$CONF")
+  case "$r" in
+    http://*|https://*) wget -q -O "$2" "$r/$1" || { rm -f "$2"; return 1; } ;;
+    *) cp "$r/$1" "$2" ;;
+  esac
+}
+
+need_index() { [ -s "$INDEX" ] || die "chưa có index, chạy: spm update"; }
+entry() { grep "^$1|" "$INDEX" | head -n 1 || true; }
+field() { echo "$1" | cut -d'|' -f"$2"; }
+inst_ver() { if [ -f "$DB/installed/$1" ]; then head -n 1 "$DB/installed/$1"; fi; }
+
+# Extract data.tar.* from a .deb archive into target directory $2
+extract_deb_data() {
+  deb_file="$1"
+  dest_dir="$2"
+  mkdir -p "$dest_dir"
+  ed_work="$CACHE/deb_work.$$"
+  rm -rf "$ed_work"
+  mkdir -p "$ed_work"
+
+  # Try dpkg-deb if available, else parse ar archive using dd/tail/tar
+  if command -v dpkg-deb >/dev/null 2>&1; then
+    dpkg-deb -x "$deb_file" "$dest_dir"
+    rm -rf "$ed_work"
+    return 0
+  fi
+
+  # Parse ar archive header ("!<arch>\n" = 8 bytes, each member: 16B name, 12B mtime, 6B uid, 6B gid, 8B mode, 10B size, 2B magic "`\n")
+  python_or_awk_done=0
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$deb_file" "$ed_work" << 'PYAR'
+import sys, os
+deb_path, out_dir = sys.argv[1], sys.argv[2]
+with open(deb_path, "rb") as f:
+    magic = f.read(8)
+    if magic != b"!<arch>\n":
+        sys.exit(1)
+    while True:
+        hdr = f.read(60)
+        if len(hdr) < 60:
+            break
+        name = hdr[0:16].decode("ascii", errors="ignore").strip().rstrip("/")
+        size = int(hdr[48:58].decode("ascii").strip() or "0")
+        payload = f.read(size)
+        if size % 2 == 1:
+            f.read(1)
+        if name.startswith("data.tar"):
+            with open(os.path.join(out_dir, name), "wb") as out:
+                out.write(payload)
+PYAR
+    python_or_awk_done=1
+  fi
+
+  if [ "$python_or_awk_done" -eq 0 ]; then
+    # Pure shell/dd ar extractor for standard 60-byte headers
+    off=8
+    total_sz=$(wc -c < "$deb_file")
+    while [ "$off" -lt "$total_sz" ]; do
+      m_name=$(dd if="$deb_file" bs=1 skip="$off" count=16 2>/dev/null | tr -d ' ' | sed 's|/$||')
+      m_sz=$(dd if="$deb_file" bs=1 skip=$((off + 48)) count=10 2>/dev/null | tr -d ' ')
+      [ -z "$m_sz" ] && break
+      data_off=$((off + 60))
+      case "$m_name" in
+        data.tar.gz)
+          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | tar -xzf - -C "$dest_dir"
+          break
+          ;;
+        data.tar.xz)
+          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | unxz | tar -xf - -C "$dest_dir"
+          break
+          ;;
+        data.tar.zst)
+          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | zstd -dc | tar -xf - -C "$dest_dir"
+          break
+          ;;
+        data.tar)
+          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | tar -xf - -C "$dest_dir"
+          break
+          ;;
+      esac
+      pad=$((m_sz % 2))
+      off=$((data_off + m_sz + pad))
+    done
+    rm -rf "$ed_work"
+    return 0
+  fi
+
+  for t in "$ed_work"/data.tar*; do
+    [ -f "$t" ] || continue
+    case "$t" in
+      *.gz)  tar -xzf "$t" -C "$dest_dir" ;;
+      *.xz)  unxz < "$t" | tar -xf - -C "$dest_dir" ;;
+      *.zst) zstd -dc < "$t" | tar -xf - -C "$dest_dir" ;;
+      *)     tar -xf "$t" -C "$dest_dir" ;;
+    esac
+    rm -rf "$ed_work"
+    return 0
+  done
+
+  rm -rf "$ed_work"
+  die "không tìm thấy data.tar.* trong gói .deb: $deb_file"
+}
+
+install_one() {
+  name="$1"
+  e=$(entry "$name")
+  [ -n "$e" ] || die "không tìm thấy gói: $name"
+  ver=$(field "$e" 2); file=$(field "$e" 3); sum=$(field "$e" 4); deps=$(field "$e" 5)
+  cur=$(inst_ver "$name")
+  if [ "$cur" = "$ver" ]; then echo "$name $ver đã cài."; return 0; fi
+
+  for d in $(echo "$deps" | tr ',' ' '); do
+    [ -n "$d" ] && install_one "$d"
+  done
+
+  echo "Tải $name $ver ($file) ..."
+  fetch "$file" "$CACHE/$file" || die "tải thất bại: $file"
+  if [ -n "$sum" ]; then
+    echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1       || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
+  fi
+
+  st="$CACHE/stage.$$"
+  rm -rf "$st"; mkdir -p "$st"
+  extract_deb_data "$CACHE/$file" "$st"
+
+  # Support both relative paths (bin/foo, lib/bar.so) and full prefix paths (data/data/com.tgfn.scratch/files/usr/bin/foo)
+  stage_root="$st"
+  if [ -d "$st${APP_PREFIX#/}" ]; then
+    stage_root="$st${APP_PREFIX#/}"
+  elif [ -d "$st$APP_PREFIX" ]; then
+    stage_root="$st$APP_PREFIX"
+  fi
+
+  tmp="$DB/new.list"
+  (cd "$stage_root" && find . -type f -o -type l | sed 's|^\./||' | sort) > "$tmp"
+
+  while read -r f; do
+    [ -n "$f" ] || continue
+    mkdir -p "$APP_PREFIX/$(dirname "$f")"
+    rm -rf "$APP_PREFIX/$f"
+    mv -f "$stage_root/$f" "$APP_PREFIX/$f"
+  done < "$tmp"
+
+  rm -rf "$st"
+
+  { echo "$ver"; cat "$tmp"; } > "$DB/installed/$name.new"
+
+  if [ -f "$DB/installed/$name" ]; then
+    tail -n +2 "$DB/installed/$name" | while read -r f; do
+      grep -qxF "$f" "$tmp" || rm -f "$APP_PREFIX/$f"
+    done
+  fi
+
+  mv "$DB/installed/$name.new" "$DB/installed/$name"
+  rm -f "$tmp"
+  echo "Đã cài $name $ver (.deb) vào $APP_PREFIX"
+}
+
+remove_one() {
+  [ -f "$DB/installed/$1" ] || die "$1 chưa được cài"
+  tail -n +2 "$DB/installed/$1" | while read -r f; do rm -f "$APP_PREFIX/$f"; done
+  rm -f "$DB/installed/$1"
+  echo "Đã gỡ $1."
+}
+
+upgrade_all() {
+  n=0
+  for f in "$DB"/installed/*; do
+    [ -f "$f" ] || continue
+    name=$(basename "$f")
+    e=$(entry "$name")
+    [ -n "$e" ] || continue
+    [ "$(head -n 1 "$f")" = "$(field "$e" 2)" ] && continue
+    install_one "$name"
+    n=$((n+1))
+  done
+  echo "Đã nâng cấp $n gói."
+}
+
+usage() {
+  echo "Dùng: spm update | upgrade | up | install <gói...> | remove <gói...> | list | search <từ khoá>"
+  exit 1
+}
+
+cmd=${1:-help}
+if [ $# -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  update)  fetch index "$INDEX.tmp" || die "không tải được index"
+           mv "$INDEX.tmp" "$INDEX"; echo "Đã cập nhật: $(wc -l < "$INDEX") gói." ;;
+  upgrade) need_index; upgrade_all ;;
+  up)      fetch index "$INDEX.tmp" || die "không tải được index"
+           mv "$INDEX.tmp" "$INDEX"; upgrade_all ;;
+  install) need_index; [ $# -gt 0 ] || usage; for p in "$@"; do install_one "$p"; done ;;
+  remove)  [ $# -gt 0 ] || usage; for p in "$@"; do remove_one "$p"; done ;;
+  list)    for f in "$DB"/installed/*; do
+             if [ -f "$f" ]; then echo "$(basename "$f") $(head -n 1 "$f")"; fi
+           done ;;
+  search)  need_index; [ $# -gt 0 ] || usage; grep -i "$1" "$INDEX" | cut -d'|' -f1,2 | tr '|' ' ' || true ;;
+  *)       usage ;;
+esac
