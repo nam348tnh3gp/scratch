@@ -3,6 +3,8 @@ package com.tgfn.scratch
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -19,6 +21,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
     private val executor = Executors.newSingleThreadExecutor()
+    private val writerLock = Any()
     private var process: Process? = null
     private var writer: BufferedWriter? = null
 
@@ -34,15 +37,25 @@ class MainActivity : AppCompatActivity() {
         bootstrapRootfsAndSpm(detectedAbi)
 
         val logView = TextView(this).apply {
-            text = "tgfn scratch shell ready\nABI=$detectedAbi\nPREFIX=$hardPrefix\nROOTFS=$hardRootfs\n"
-            textSize = 12.5f
+            text = buildString {
+                append("Welcome to tgfn scratch!\n\n")
+                append("ABI    : $detectedAbi\n")
+                append("PREFIX : $hardPrefix\n")
+                append("ROOTFS : $hardRootfs\n")
+                append("HOME   : $hardHome\n")
+                append("----------------------------------------\n")
+            }
+            textSize = 13f
             typeface = Typeface.MONOSPACE
-            setTextColor(0xFFE2E8F0.toInt())
-            setPadding(20, 20, 20, 20)
+            setTextColor(0xFFF0F0F0.toInt())
+            setLineSpacing(4f, 1.15f)
+            setTextIsSelectable(true)
+            setPadding(16, 16, 16, 24)
         }
 
         val scrollView = ScrollView(this).apply {
-            setBackgroundColor(0xFF0D1117.toInt())
+            setBackgroundColor(0xFF000000.toInt())
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -52,8 +65,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val quickBar = HorizontalScrollView(this).apply {
-            setBackgroundColor(0xFF161B22.toInt())
-            setPadding(12, 8, 12, 8)
+            setBackgroundColor(0xFF121212.toInt())
+            setPadding(10, 6, 10, 6)
         }
 
         val quickRow = LinearLayout(this).apply {
@@ -61,26 +74,63 @@ class MainActivity : AppCompatActivity() {
         }
 
         val quickCmds = listOf(
-            "prefix" to "echo \$PREFIX && ls -la \$PREFIX/bin",
-            "applets" to "busybox --list | head -n 20",
+            "ls bin" to "ls -la \$PREFIX/bin",
+            "applets" to "busybox --list | tr '\\n' ' '; echo",
             "spm list" to "spm list",
-            "uname" to "uname -a && getprop ro.product.cpu.abi 2>/dev/null || true"
+            "uname" to "uname -a",
+            "clear" to "__CLEAR__",
+            "^C" to "__CTRL_C__"
         )
 
         quickCmds.forEach { (label, cmd) ->
             val btn = Button(this).apply {
                 text = label
                 textSize = 11f
-                setOnClickListener { sendCommand(cmd, logView, scrollView) }
+                isAllCaps = false
+                typeface = Typeface.MONOSPACE
+                setTextColor(0xFFE6EDF3.toInt())
+                setBackgroundColor(0xFF21262D.toInt())
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    rightMargin = 8
+                }
+                layoutParams = lp
+                setOnClickListener {
+                    when (cmd) {
+                        "__CLEAR__" -> {
+                            logView.text = ""
+                            scrollView.scrollTo(0, 0)
+                        }
+                        "__CTRL_C__" -> sendInterrupt(logView, scrollView)
+                        else -> sendCommand(cmd, logView, scrollView)
+                    }
+                }
             }
             quickRow.addView(btn)
         }
         quickBar.addView(quickRow)
 
-        val inputEdit = EditText(this).apply {
-            hint = "Nhập lệnh shell (vd: busybox --list, spm list, ls \$PREFIX/bin)..."
-            textSize = 13f
+        val promptView = TextView(this).apply {
+            text = "~ $ "
+            textSize = 14f
             typeface = Typeface.MONOSPACE
+            setTextColor(0xFF3FB950.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(8, 0, 6, 0)
+        }
+
+        val inputEdit = EditText(this).apply {
+            hint = "command..."
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF6E7681.toInt())
+            setBackgroundColor(0xFF0A0A0A.toInt())
+            setPadding(12, 10, 12, 10)
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -89,20 +139,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         val runBtn = Button(this).apply {
-            text = "Run"
+            text = "⏎"
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF1F6FEB.toInt())
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = 8
+            }
+            layoutParams = lp
         }
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(12, 8, 12, 12)
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF0A0A0A.toInt())
+            setPadding(8, 6, 8, 10)
+            addView(promptView)
             addView(inputEdit)
             addView(runBtn)
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF0D1117.toInt())
-            setPadding(12, 48, 12, 12)
+            setBackgroundColor(0xFF000000.toInt())
+            setPadding(0, 48, 0, 0)
             addView(scrollView)
             addView(quickBar)
             addView(inputRow)
@@ -111,11 +175,21 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         startShell(logView, scrollView)
 
-        runBtn.setOnClickListener {
+        val submitAction = {
             val cmd = inputEdit.text.toString()
             if (cmd.isNotBlank()) {
                 sendCommand(cmd, logView, scrollView)
                 inputEdit.text.clear()
+            }
+        }
+
+        runBtn.setOnClickListener { submitAction() }
+        inputEdit.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                submitAction()
+                true
+            } else {
+                false
             }
         }
     }
@@ -344,7 +418,7 @@ esac
     }
 
     private fun startShell(logView: TextView, scrollView: ScrollView) {
-        executor.execute {
+        Thread({
             try {
                 val pb = ProcessBuilder("/system/bin/sh", "-")
                 pb.redirectErrorStream(true)
@@ -361,8 +435,9 @@ esac
 
                 val proc = pb.start()
                 process = proc
-                val bw = BufferedWriter(OutputStreamWriter(proc.outputStream))
-                writer = bw
+                synchronized(writerLock) {
+                    writer = BufferedWriter(OutputStreamWriter(proc.outputStream))
+                }
 
                 BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                     var line: String?
@@ -374,30 +449,60 @@ esac
                         }
                     }
                 }
+
+                val exitCode = proc.waitFor()
+                runOnUiThread {
+                    logView.append("\n[Process exited with code $exitCode]\n")
+                    scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
+                }
             } catch (e: Exception) {
                 runOnUiThread {
-                    logView.append("Shell error: ${e.message}\n")
+                    logView.append("\n[Shell error: ${e.message}]\n")
                 }
             }
-        }
+        }, "scratch-shell-io").start()
     }
 
     private fun sendCommand(cmd: String, logView: TextView, scrollView: ScrollView) {
         executor.execute {
             try {
+                val outWriter = synchronized(writerLock) { writer }
+                if (outWriter == null) {
+                    runOnUiThread {
+                        logView.append("[Shell chưa sẵn sàng]\n")
+                    }
+                    return@execute
+                }
                 runOnUiThread {
-                    logView.append("$ $cmd\n")
+                    logView.append("~ $ $cmd\n")
                     scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
                 }
-                writer?.apply {
-                    write(cmd)
-                    newLine()
-                    flush()
+                synchronized(writerLock) {
+                    outWriter.write(cmd)
+                    outWriter.newLine()
+                    outWriter.flush()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    logView.append("Send error: ${e.message}\n")
+                    logView.append("[Send error: ${e.message}]\n")
                 }
+            }
+        }
+    }
+
+    private fun sendInterrupt(logView: TextView, scrollView: ScrollView) {
+        executor.execute {
+            try {
+                val outWriter = synchronized(writerLock) { writer } ?: return@execute
+                runOnUiThread {
+                    logView.append("^C\n")
+                    scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
+                }
+                synchronized(writerLock) {
+                    outWriter.write("\u0003")
+                    outWriter.flush()
+                }
+            } catch (_: Exception) {
             }
         }
     }
@@ -405,7 +510,10 @@ esac
     override fun onDestroy() {
         super.onDestroy()
         try {
-            writer?.close()
+            synchronized(writerLock) {
+                writer?.close()
+                writer = null
+            }
             process?.destroy()
         } catch (_: Exception) {
         }
