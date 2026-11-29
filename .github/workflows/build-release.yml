@@ -175,19 +175,39 @@ jobs:
             cd "$B_DIR"
 
             sed -i 's/struct in6_ifreq/struct bb_in6_ifreq/g' networking/interface.c networking/ifconfig.c
+            # Bionic không có syncfs() ở API thấp: thay bằng sync() hoặc tắt CONFIG_SYNC
+            sed -i 's/syncfs(fd);/sync();/g' coreutils/sync.c
+
             make defconfig >/dev/null
-            sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
-            sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
-            sed -i 's/^CONFIG_IFCONFIG=y/# CONFIG_IFCONFIG is not set/' .config
-            sed -i 's/^CONFIG_LOADFONT=y/# CONFIG_LOADFONT is not set/' .config
-            sed -i 's/^CONFIG_SETFONT=y/# CONFIG_SETFONT is not set/' .config
-            sed -i 's/^CONFIG_HOSTID=y/# CONFIG_HOSTID is not set/' .config
-            sed -i 's/^CONFIG_LOGNAME=y/# CONFIG_LOGNAME is not set/' .config
-            sed -i 's/^CONFIG_FEATURE_HAVE_RPC=y/# CONFIG_FEATURE_HAVE_RPC is not set/' .config
-            sed -i 's/^CONFIG_FEATURE_INETD_RPC=y/# CONFIG_FEATURE_INETD_RPC is not set/' .config
+            set_n() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "# CONFIG_$1 is not set" >> .config; }
+            set_y() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=y" >> .config; }
+            set_str() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=\"$2\"" >> .config; }
+
+            set_str PREFIX "/data/data/com.tgfn.scratch/files/usr"
+            set_str FEATURE_CROND_DIR "/data/data/com.tgfn.scratch/files/usr/var/spool/cron"
+            set_str SV_DEFAULT_SERVICE_DIR "/data/data/com.tgfn.scratch/files/usr/var/service"
+            set_n SELINUX
+            set_n FEATURE_SHARED_BUSYBOX
+            set_n BUILD_LIBBUSYBOX
+            set_n FEATURE_SYSLOG
+            set_n LOGGER
+            set_n IFCONFIG
+            set_n TC
+            set_n MOUNT
+            set_n LOADFONT
+            set_n SETFONT
+            set_n HOSTID
+            set_n LOGNAME
+            set_n FEATURE_HAVE_RPC
+            set_n FEATURE_INETD_RPC
             yes "" | make oldconfig >/dev/null 2>&1 || true
 
-            make -j"$(nproc)" CC="$TOOLCHAIN/$CC_BIN" EXTRA_CFLAGS="-w -D_GNU_SOURCE" >/dev/null
+            make -k -j"$(nproc)" CC="$TOOLCHAIN/$CC_BIN" EXTRA_CFLAGS="-w -D_GNU_SOURCE" > "$WORK_DIR/build_$ABI.log" 2>&1 || true
+            if [ ! -x busybox ]; then
+              echo "❌ Build failed for $ABI. Top errors:"
+              grep -E "error:|undefined" "$WORK_DIR/build_$ABI.log" | head -n 30 || true
+              exit 1
+            fi
 
             mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR"
             cp busybox "$STAGE_DIR/bin/busybox"
