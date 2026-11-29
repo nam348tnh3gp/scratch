@@ -297,38 +297,17 @@ jobs:
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
             chmod 755 "$ASSET_ABI_DIR/busybox" "$ASSET_ABI_DIR/spm"
 
-            local DEB_ARCH
-            case "$ABI" in
-              arm64-v8a)   DEB_ARCH="arm64" ;;
-              armeabi-v7a) DEB_ARCH="armhf" ;;
-              x86_64)      DEB_ARCH="amd64" ;;
-              x86)         DEB_ARCH="i386" ;;
-              *)           DEB_ARCH="$ABI" ;;
-            esac
+            local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
 
-            local PKG_NAME="busybox_${BB_VER}-1_${DEB_ARCH}.deb"
-            local DEB_WORK="$WORK_DIR/deb_$ABI"
-            rm -rf "$DEB_WORK"
-            mkdir -p "$DEB_WORK/DEBIAN" "$DEB_WORK/data"
-
-            printf "2.0\n" > "$DEB_WORK/debian-binary"
-            cat <<EOF > "$DEB_WORK/DEBIAN/control"
-Package: busybox
-Version: ${BB_VER}-1
-Architecture: ${DEB_ARCH}
-Maintainer: tgfn scratch
-Description: BusyBox ${BB_VER} for com.tgfn.scratch
-EOF
-            tar -czf "$DEB_WORK/control.tar.gz" --owner=0 --group=0 -C "$DEB_WORK/DEBIAN" .
-            tar -czf "$DEB_WORK/data.tar.gz" --owner=0 --group=0 -C "$STAGE_DIR" .
-            ar rcs "$REPO_ABI_DIR/$PKG_NAME" "$DEB_WORK/debian-binary" "$DEB_WORK/control.tar.gz" "$DEB_WORK/data.tar.gz"
+            tar -czf "$REPO_ABI_DIR/$PKG_NAME" \
+              --owner=0 --group=0 -C "$STAGE_DIR" .
 
             local SUM
             SUM=$(sha256sum "$REPO_ABI_DIR/$PKG_NAME" | cut -d' ' -f1)
 
             printf "busybox|%s-1|%s|%s|\n" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
 
-            cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.deb"
+            cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
             cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
 
             echo "✅ Built $ABI"
