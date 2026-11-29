@@ -1,7 +1,6 @@
-
 name: Build Release APK (com.tgfn.scratch)
 
-'on':
+on:
   push:
     branches: [ main ]
   workflow_dispatch:
@@ -213,17 +212,14 @@ jobs:
             cp -a "$WORK_DIR/src" "$B_DIR"
             cd "$B_DIR"
 
-            # Áp dụng các patch của Termux
             for p in "$TERMUX_RAW/patches"/*.patch; do
               [ -f "$p" ] || continue
               patch -p1 --batch --forward < "$p" >/dev/null 2>&1 || true
             done
 
-            # Các bản vá tương thích bổ sung
             sed -i 's/struct in6_ifreq/struct bb_in6_ifreq/g' networking/interface.c networking/ifconfig.c
             sed -i 's/syncfs(fd);/sync();/g' coreutils/sync.c
 
-            # Cấu hình dựa trên bản Termux đã build thành công
             if [ -s "$TERMUX_RAW/busybox.config" ]; then
               cp "$TERMUX_RAW/busybox.config" .config
             else
@@ -240,7 +236,6 @@ jobs:
               echo "CONFIG_$1=\"$2\"" >> .config
             }
 
-            # Đồng bộ các thiết lập từ build-scratch.sh
             set_str CROSS_COMPILER_PREFIX ""
             set_str SYSROOT ""
             set_str EXTRA_CFLAGS ""
@@ -250,7 +245,6 @@ jobs:
             set_str FEATURE_CROND_DIR "/var/spool/cron"
             set_str SV_DEFAULT_SERVICE_DIR "/var/service"
 
-            # Loại bỏ placeholder Termux chưa được thay thế
             sed -i -E 's/@TERMUX_[A-Za-z0-9_]+@//g' .config
 
             for opt in \
@@ -263,13 +257,18 @@ jobs:
               set_n "$opt"
             done
 
-            # Chuẩn hóa cấu hình
             yes "" | make oldconfig >/dev/null 2>&1 || true
 
-            # Build cho đúng kiến trúc ABI
             make -k -j"$(nproc)" \
               ARCH="$ARCH_NAME" \
               CC="$TOOLCHAIN/$CC_BIN" \
+              AR="$TOOLCHAIN/llvm-ar" \
+              RANLIB="$TOOLCHAIN/llvm-ranlib" \
+              NM="$TOOLCHAIN/llvm-nm" \
+              OBJCOPY="$TOOLCHAIN/llvm-objcopy" \
+              OBJDUMP="$TOOLCHAIN/llvm-objdump" \
+              STRIP="$TOOLCHAIN/llvm-strip" \
+              LD="$TOOLCHAIN/ld.lld" \
               EXTRA_CFLAGS="-w -D_GNU_SOURCE" \
               > "$WORK_DIR/build_$ABI.log" 2>&1 || true
 
@@ -285,7 +284,6 @@ jobs:
               exit 1
             fi
 
-            # Stage BusyBox và SPM
             mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR"
 
             cp busybox "$STAGE_DIR/bin/busybox"
@@ -296,7 +294,6 @@ jobs:
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
             chmod 755 "$ASSET_ABI_DIR/busybox" "$ASSET_ABI_DIR/spm"
 
-            # Đóng gói BusyBox thành gói SPM
             local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
 
             tar -czf "$REPO_ABI_DIR/$PKG_NAME" \
@@ -316,7 +313,6 @@ jobs:
             cd "$GITHUB_WORKSPACE"
           }
 
-          # Build đủ 4 kiến trúc Android
           build_abi "arm64-v8a"   "aarch64-linux-android24-clang" "arm64"
           build_abi "armeabi-v7a" "armv7a-linux-androideabi24-clang" "arm"
           build_abi "x86_64"      "x86_64-linux-android24-clang" "x86_64"
