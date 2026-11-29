@@ -20,6 +20,7 @@ jobs:
 
       - name: Setup Android SDK & NDK
         run: |
+          set -e
           SDK_ROOT="$GITHUB_WORKSPACE/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools"
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
@@ -119,7 +120,8 @@ jobs:
 
             echo "Tải $name $ver ..."
             fetch "$file" "$CACHE/$file" || die "tải thất bại: $file"
-            echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1               || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
+            echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1 \
+              || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
 
             tmp="$DB/new.list"
             tar -tzf "$CACHE/$file" | sed 's|^\./||' | grep -v '/$' | grep -v '^$' | sort > "$tmp" || true
@@ -204,6 +206,7 @@ jobs:
             local STAGE_DIR="$WORK_DIR/stage_$ABI"
             local ASSET_ABI_DIR="$GITHUB_WORKSPACE/app/src/main/assets/$ABI"
             local REPO_ABI_DIR="$GITHUB_WORKSPACE/spm-repo/$ABI"
+            local JNILIB_ABI_DIR="$GITHUB_WORKSPACE/app/src/main/jniLibs/$ABI"
 
             echo "🔨 Building BusyBox $BB_VER for $ABI ($CC_BIN)..."
 
@@ -232,7 +235,7 @@ jobs:
 
             set_str() {
               sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config
-              echo "CONFIG_$1="$2"" >> .config
+              echo "CONFIG_$1=\"$2\"" >> .config
             }
 
             set_str CROSS_COMPILER_PREFIX ""
@@ -246,14 +249,30 @@ jobs:
 
             sed -i -E 's/@TERMUX_[A-Za-z0-9_]+@//g' .config
 
-            for opt in               STATIC SELINUX FEATURE_SHARED_BUSYBOX BUILD_LIBBUSYBOX               FEATURE_SYSLOG LOGGER SYSLOGD KLOGD LOGREAD               IFCONFIG TC MOUNT LOADFONT SETFONT HOSTID LOGNAME               FEATURE_HAVE_RPC FEATURE_INETD_RPC FEATURE_UTMP FEATURE_WTMP               HALT POWEROFF REBOOT RUNLEVEL SU CONSPY ETHER_WAKE SEEDRNG
+            for opt in \
+              STATIC SELINUX FEATURE_SHARED_BUSYBOX BUILD_LIBBUSYBOX \
+              FEATURE_SYSLOG LOGGER SYSLOGD KLOGD LOGREAD \
+              IFCONFIG TC MOUNT LOADFONT SETFONT HOSTID LOGNAME \
+              FEATURE_HAVE_RPC FEATURE_INETD_RPC FEATURE_UTMP FEATURE_WTMP \
+              HALT POWEROFF REBOOT RUNLEVEL SU CONSPY ETHER_WAKE SEEDRNG
             do
               set_n "$opt"
             done
 
             yes "" | make oldconfig >/dev/null 2>&1 || true
 
-            make -k -j"$(nproc)"               ARCH="$ARCH_NAME"               CC="$TOOLCHAIN/$CC_BIN"               AR="$TOOLCHAIN/llvm-ar"               RANLIB="$TOOLCHAIN/llvm-ranlib"               NM="$TOOLCHAIN/llvm-nm"               OBJCOPY="$TOOLCHAIN/llvm-objcopy"               OBJDUMP="$TOOLCHAIN/llvm-objdump"               STRIP="$TOOLCHAIN/llvm-strip"               LD="$TOOLCHAIN/ld.lld"               EXTRA_CFLAGS="-w -D_GNU_SOURCE"               > "$WORK_DIR/build_$ABI.log" 2>&1 || true
+            make -k -j"$(nproc)" \
+              ARCH="$ARCH_NAME" \
+              CC="$TOOLCHAIN/$CC_BIN" \
+              AR="$TOOLCHAIN/llvm-ar" \
+              RANLIB="$TOOLCHAIN/llvm-ranlib" \
+              NM="$TOOLCHAIN/llvm-nm" \
+              OBJCOPY="$TOOLCHAIN/llvm-objcopy" \
+              OBJDUMP="$TOOLCHAIN/llvm-objdump" \
+              STRIP="$TOOLCHAIN/llvm-strip" \
+              LD="$TOOLCHAIN/ld.lld" \
+              EXTRA_CFLAGS="-w -D_GNU_SOURCE" \
+              > "$WORK_DIR/build_$ABI.log" 2>&1 || true
 
             if [ ! -x busybox ]; then
               echo "❌ Build failed for $ABI"
@@ -267,12 +286,12 @@ jobs:
               exit 1
             fi
 
-            mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR" "$GITHUB_WORKSPACE/app/src/main/jniLibs/$ABI"
+            mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR" "$JNILIB_ABI_DIR"
 
             cp busybox "$STAGE_DIR/bin/busybox"
-            cp busybox "$GITHUB_WORKSPACE/app/src/main/jniLibs/$ABI/libbusybox.so"
+            cp busybox "$JNILIB_ABI_DIR/libbusybox.so"
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$STAGE_DIR/bin/spm"
-            chmod 755 "$STAGE_DIR/bin/busybox" "$STAGE_DIR/bin/spm" "$GITHUB_WORKSPACE/app/src/main/jniLibs/$ABI/libbusybox.so"
+            chmod 755 "$STAGE_DIR/bin/busybox" "$STAGE_DIR/bin/spm" "$JNILIB_ABI_DIR/libbusybox.so"
 
             cp "$STAGE_DIR/bin/busybox" "$ASSET_ABI_DIR/busybox"
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
@@ -280,19 +299,20 @@ jobs:
 
             local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
 
-            tar -czf "$REPO_ABI_DIR/$PKG_NAME"               --owner=0 --group=0 -C "$STAGE_DIR" .
+            tar -czf "$REPO_ABI_DIR/$PKG_NAME" \
+              --owner=0 --group=0 -C "$STAGE_DIR" .
 
             local SUM
             SUM=$(sha256sum "$REPO_ABI_DIR/$PKG_NAME" | cut -d' ' -f1)
 
-            printf "busybox|%s-1|%s|%s|
-" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
+            printf "busybox|%s-1|%s|%s|\n" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
 
             cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
             cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
 
             echo "✅ Built $ABI"
             file "$ASSET_ABI_DIR/busybox"
+            file "$JNILIB_ABI_DIR/libbusybox.so"
 
             cd "$GITHUB_WORKSPACE"
           }
@@ -306,10 +326,11 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
             echo "---- $abi ----"
             file "$GITHUB_WORKSPACE/app/src/main/assets/$abi/busybox"
+            file "$GITHUB_WORKSPACE/app/src/main/jniLibs/$abi/libbusybox.so"
           done
 
-          echo "==> Danh sách assets"
-          find "$GITHUB_WORKSPACE/app/src/main/assets" -type f | sort
+          echo "==> Danh sách assets & jniLibs"
+          find "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/app/src/main/jniLibs" -type f | sort
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
