@@ -274,8 +274,13 @@ jobs:
               > "$WORK_DIR/build_$ABI.log" 2>&1 || true
 
             if [ ! -x busybox ]; then
-              echo "❌ Build failed for $ABI. Top errors:"
-              grep -E "error:|undefined" "$WORK_DIR/build_$ABI.log" | head -n 30 || true
+              echo "❌ Build failed for $ABI"
+              echo "===== BUILD LOG (LAST 120 LINES) ====="
+              tail -n 120 "$WORK_DIR/build_$ABI.log"
+              echo "===== CONFIG CHECK ====="
+              grep -nE 'TERMUX_|CROSS_COMPILER|SYSROOT|EXTRA_CFLAGS|CONFIG_PREFIX' .config || true
+              echo "===== TOOLCHAIN CHECK ====="
+              "$TOOLCHAIN/$CC_BIN" --version
               echo "Build log: $WORK_DIR/build_$ABI.log"
               exit 1
             fi
