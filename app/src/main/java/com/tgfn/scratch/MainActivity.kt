@@ -215,88 +215,88 @@ class MainActivity : AppCompatActivity() {
 set -eu
 
 APP_PREFIX="$hardPrefix"
-CONF="\$APP_PREFIX/etc/spm/repo"
-DB="\$APP_PREFIX/var/lib/spm"
-CACHE="\$APP_PREFIX/var/cache/spm"
-INDEX="\$DB/index"
-mkdir -p "\$DB/installed" "\$CACHE"
+CONF="${'$'}APP_PREFIX/etc/spm/repo"
+DB="${'$'}APP_PREFIX/var/lib/spm"
+CACHE="${'$'}APP_PREFIX/var/cache/spm"
+INDEX="${'$'}DB/index"
+mkdir -p "${'$'}DB/installed" "${'$'}CACHE"
 
-die() { echo "spm: \$*" >&2; exit 1; }
+die() { echo "spm: ${'$'}*" >&2; exit 1; }
 
 fetch() {
-  [ -s "\$CONF" ] || die "chưa đặt repo: \$CONF"
-  r=\$(cat "\$CONF")
-  case "\$r" in
-    http://*|https://*) wget -q -O "\$2" "\$r/\$1" || { rm -f "\$2"; return 1; } ;;
-    *) cp "\$r/\$1" "\$2" ;;
+  [ -s "${'$'}CONF" ] || die "chưa đặt repo: ${'$'}CONF"
+  r=${'$'}(cat "${'$'}CONF")
+  case "${'$'}r" in
+    http://*|https://*) wget -q -O "${'$'}2" "${'$'}r/${'$'}1" || { rm -f "${'$'}2"; return 1; } ;;
+    *) cp "${'$'}r/${'$'}1" "${'$'}2" ;;
   esac
 }
 
-need_index() { [ -s "\$INDEX" ] || die "chưa có index, chạy: spm update"; }
-entry() { grep "^\$1|" "\$INDEX" | head -n 1 || true; }
-field() { echo "\$1" | cut -d'|' -f"\$2"; }
-inst_ver() { if [ -f "\$DB/installed/\$1" ]; then head -n 1 "\$DB/installed/\$1"; fi; }
+need_index() { [ -s "${'$'}INDEX" ] || die "chưa có index, chạy: spm update"; }
+entry() { grep "^${'$'}1|" "${'$'}INDEX" | head -n 1 || true; }
+field() { echo "${'$'}1" | cut -d'|' -f"${'$'}2"; }
+inst_ver() { if [ -f "${'$'}DB/installed/${'$'}1" ]; then head -n 1 "${'$'}DB/installed/${'$'}1"; fi; }
 
 install_one() {
-  name="\$1"
-  e=\$(entry "\$name")
-  [ -n "\$e" ] || die "không tìm thấy gói: \$name"
-  ver=\$(field "\$e" 2); file=\$(field "\$e" 3); sum=\$(field "\$e" 4); deps=\$(field "\$e" 5)
-  cur=\$(inst_ver "\$name")
-  if [ "\$cur" = "\$ver" ]; then echo "\$name \$ver đã cài."; return 0; fi
+  name="${'$'}1"
+  e=${'$'}(entry "${'$'}name")
+  [ -n "${'$'}e" ] || die "không tìm thấy gói: ${'$'}name"
+  ver=${'$'}(field "${'$'}e" 2); file=${'$'}(field "${'$'}e" 3); sum=${'$'}(field "${'$'}e" 4); deps=${'$'}(field "${'$'}e" 5)
+  cur=${'$'}(inst_ver "${'$'}name")
+  if [ "${'$'}cur" = "${'$'}ver" ]; then echo "${'$'}name ${'$'}ver đã cài."; return 0; fi
 
-  for d in \$(echo "\$deps" | tr ',' ' '); do
-    [ -n "\$d" ] && install_one "\$d"
+  for d in ${'$'}(echo "${'$'}deps" | tr ',' ' '); do
+    [ -n "${'$'}d" ] && install_one "${'$'}d"
   done
 
-  echo "Tải \$name \$ver ..."
-  fetch "\$file" "\$CACHE/\$file" || die "tải thất bại: \$file"
-  echo "\$sum  \$CACHE/\$file" | sha256sum -c - >/dev/null 2>&1 \
-    || { rm -f "\$CACHE/\$file"; die "sai checksum: \$file"; }
+  echo "Tải ${'$'}name ${'$'}ver ..."
+  fetch "${'$'}file" "${'$'}CACHE/${'$'}file" || die "tải thất bại: ${'$'}file"
+  echo "${'$'}sum  ${'$'}CACHE/${'$'}file" | sha256sum -c - >/dev/null 2>&1 \
+    || { rm -f "${'$'}CACHE/${'$'}file"; die "sai checksum: ${'$'}file"; }
 
-  tmp="\$DB/new.list"
-  tar -tzf "\$CACHE/\$file" | sed 's|^\./||' | grep -v '/\$' | grep -v '^\$' | sort > "\$tmp" || true
+  tmp="${'$'}DB/new.list"
+  tar -tzf "${'$'}CACHE/${'$'}file" | sed 's|^\./||' | grep -v '/$' | grep -v '^$' | sort > "${'$'}tmp" || true
 
-  st="\$CACHE/stage.\$\$"
-  rm -rf "\$st"; mkdir -p "\$st"
-  tar -xzf "\$CACHE/\$file" -C "\$st"
+  st="${'$'}CACHE/stage.${'$'}$$"
+  rm -rf "${'$'}st"; mkdir -p "${'$'}st"
+  tar -xzf "${'$'}CACHE/${'$'}file" -C "${'$'}st"
   while read -r f; do
-    [ -n "\$f" ] || continue
-    mkdir -p "\$APP_PREFIX/\$(dirname "\$f")"
-    mv -f "\$st/\$f" "\$APP_PREFIX/\$f"
-  done < "\$tmp"
-  rm -rf "\$st"
+    [ -n "${'$'}f" ] || continue
+    mkdir -p "${'$'}APP_PREFIX/${'$'}(dirname "${'$'}f")"
+    mv -f "${'$'}st/${'$'}f" "${'$'}APP_PREFIX/${'$'}f"
+  done < "${'$'}tmp"
+  rm -rf "${'$'}st"
 
-  { echo "\$ver"; cat "\$tmp"; } > "\$DB/installed/\$name.new"
-  if [ -f "\$DB/installed/\$name" ]; then
-    tail -n +2 "\$DB/installed/\$name" | while read -r f; do
-      grep -qxF "\$f" "\$tmp" || rm -f "\$APP_PREFIX/\$f"
+  { echo "${'$'}ver"; cat "${'$'}tmp"; } > "${'$'}DB/installed/${'$'}name.new"
+  if [ -f "${'$'}DB/installed/${'$'}name" ]; then
+    tail -n +2 "${'$'}DB/installed/${'$'}name" | while read -r f; do
+      grep -qxF "${'$'}f" "${'$'}tmp" || rm -f "${'$'}APP_PREFIX/${'$'}f"
     done
   fi
-  mv "\$DB/installed/\$name.new" "\$DB/installed/\$name"
-  rm -f "\$tmp"
-  echo "Đã cài \$name \$ver vào \$APP_PREFIX"
+  mv "${'$'}DB/installed/${'$'}name.new" "${'$'}DB/installed/${'$'}name"
+  rm -f "${'$'}tmp"
+  echo "Đã cài ${'$'}name ${'$'}ver vào ${'$'}APP_PREFIX"
 }
 
 remove_one() {
-  [ -f "\$DB/installed/\$1" ] || die "\$1 chưa được cài"
-  tail -n +2 "\$DB/installed/\$1" | while read -r f; do rm -f "\$APP_PREFIX/\$f"; done
-  rm -f "\$DB/installed/\$1"
-  echo "Đã gỡ \$1."
+  [ -f "${'$'}DB/installed/${'$'}1" ] || die "${'$'}1 chưa được cài"
+  tail -n +2 "${'$'}DB/installed/${'$'}1" | while read -r f; do rm -f "${'$'}APP_PREFIX/${'$'}f"; done
+  rm -f "${'$'}DB/installed/${'$'}1"
+  echo "Đã gỡ ${'$'}1."
 }
 
 upgrade_all() {
   n=0
-  for f in "\$DB"/installed/*; do
-    [ -f "\$f" ] || continue
-    name=\$(basename "\$f")
-    e=\$(entry "\$name")
-    [ -n "\$e" ] || continue
-    [ "\$(head -n 1 "\$f")" = "\$(field "\$e" 2)" ] && continue
-    install_one "\$name"
-    n=\$((n+1))
+  for f in "${'$'}DB"/installed/*; do
+    [ -f "${'$'}f" ] || continue
+    name=${'$'}(basename "${'$'}f")
+    e=${'$'}(entry "${'$'}name")
+    [ -n "${'$'}e" ] || continue
+    [ "${'$'}(head -n 1 "${'$'}f")" = "${'$'}(field "${'$'}e" 2)" ] && continue
+    install_one "${'$'}name"
+    n=${'$'}((n+1))
   done
-  echo "Đã nâng cấp \$n gói."
+  echo "Đã nâng cấp ${'$'}n gói."
 }
 
 usage() {
@@ -304,23 +304,23 @@ usage() {
   exit 1
 }
 
-cmd=\${1:-help}
-if [ \$# -gt 0 ]; then shift; fi
-case "\$cmd" in
-  update)  fetch index "\$INDEX.tmp" || die "không tải được index"
-           mv "\$INDEX.tmp" "\$INDEX"; echo "Đã cập nhật: \$(wc -l < "\$INDEX") gói." ;;
+cmd=${'$'}{1:-help}
+if [ ${'$'}# -gt 0 ]; then shift; fi
+case "${'$'}cmd" in
+  update)  fetch index "${'$'}INDEX.tmp" || die "không tải được index"
+           mv "${'$'}INDEX.tmp" "${'$'}INDEX"; echo "Đã cập nhật: ${'$'}(wc -l < "${'$'}INDEX") gói." ;;
   upgrade) need_index; upgrade_all ;;
-  up)      fetch index "\$INDEX.tmp" || die "không tải được index"
-           mv "\$INDEX.tmp" "\$INDEX"; upgrade_all ;;
-  install) need_index; [ \$# -gt 0 ] || usage; for p in "\$@"; do install_one "\$p"; done ;;
-  remove)  [ \$# -gt 0 ] || usage; for p in "\$@"; do remove_one "\$p"; done ;;
-  list)    for f in "\$DB"/installed/*; do
-             if [ -f "\$f" ]; then echo "\$(basename "\$f") \$(head -n 1 "\$f")"; fi
+  up)      fetch index "${'$'}INDEX.tmp" || die "không tải được index"
+           mv "${'$'}INDEX.tmp" "${'$'}INDEX"; upgrade_all ;;
+  install) need_index; [ ${'$'}# -gt 0 ] || usage; for p in "${'$'}@"; do install_one "${'$'}p"; done ;;
+  remove)  [ ${'$'}# -gt 0 ] || usage; for p in "${'$'}@"; do remove_one "${'$'}p"; done ;;
+  list)    for f in "${'$'}DB"/installed/*; do
+             if [ -f "${'$'}f" ]; then echo "${'$'}(basename "${'$'}f") ${'$'}(head -n 1 "${'$'}f")"; fi
            done ;;
-  search)  need_index; [ \$# -gt 0 ] || usage; grep -i "\$1" "\$INDEX" | cut -d'|' -f1,2 | tr '|' ' ' || true ;;
+  search)  need_index; [ ${'$'}# -gt 0 ] || usage; grep -i "${'$'}1" "${'$'}INDEX" | cut -d'|' -f1,2 | tr '|' ' ' || true ;;
   *)       usage ;;
 esac
-"""
+""".trimIndent()
 
         val prefixSpm = File("$hardPrefix/bin/spm")
         prefixSpm.writeText(fallbackSpm)
