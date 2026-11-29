@@ -3,14 +3,12 @@ name: Build Release APK (com.tgfn.scratch)
 
 'on':
   push:
-    branches:
-      - main
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   release:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -18,10 +16,277 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: zulu
-          java-version: '17'
+          distribution: "zulu"
+          java-version: "17"
 
-      # Giữ nguyên các step Setup Android SDK & NDK,
-      # Build BusyBox & spm packages, Setup Gradle,
-      # Build Release APK, Verify APK signature,
-      # Upload Release APK & spm repos.
+      - name: Setup Android SDK & NDK
+        run: |
+          SDK_ROOT="$GITHUB_WORKSPACE/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q commandlinetools-linux-11076708_latest.zip -d "$SDK_ROOT/cmdline-tools"
+          mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264"
+
+          NDK_HOME="$SDK_ROOT/ndk/26.3.11579264"
+          echo "ANDROID_NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
+
+      - name: Build BusyBox & spm packages for 4 ABIs (using Termux config & patches)
+        run: |
+          BB_VER=1.36.1
+          NDK_HOME="${ANDROID_NDK_HOME:-$GITHUB_WORKSPACE/android-sdk/ndk/26.3.11579264}"
+          TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          WORK_DIR="$GITHUB_WORKSPACE/.bb-build"
+          TERMUX_RAW="$WORK_DIR/termux-busybox"
+          rm -rf "$WORK_DIR" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
+          mkdir -p "$WORK_DIR/src" "$TERMUX_RAW/patches" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
+
+          wget -qO- "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" | tar -xjf - --strip-components=1 -C "$WORK_DIR/src"
+
+          wget -q "https://raw.githubusercontent.com/termux/termux-packages/master/packages/busybox/busybox.config" -O "$TERMUX_RAW/busybox.config" || true
+          curl -fsSL "https://api.github.com/repos/termux/termux-packages/contents/packages/busybox" -o "$TERMUX_RAW/pkg_meta.json" || true
+          if [ -s "$TERMUX_RAW/pkg_meta.json" ]; then
+            export TERMUX_RAW
+            python3 - << 'PYEOF'
+          import json
+          import os
+          import urllib.request
+
+          meta_path = os.path.join(os.environ["TERMUX_RAW"], "pkg_meta.json")
+          out_dir = os.path.join(os.environ["TERMUX_RAW"], "patches")
+          with open(meta_path, "r", encoding="utf-8") as f:
+              items = json.load(f)
+          for item in items:
+              name = item.get("name", "")
+              url = item.get("download_url", "")
+              if name.endswith(".patch") and url:
+                  urllib.request.urlretrieve(url, os.path.join(out_dir, name))
+          print("Downloaded patches:", sorted(os.listdir(out_dir)))
+          PYEOF
+          fi
+
+          cat << 'SPM_ASSET' > "$GITHUB_WORKSPACE/app/src/main/assets/spm"
+          #!/bin/sh
+          set -eu
+
+          APP_PREFIX="/data/data/com.tgfn.scratch/files/usr"
+          CONF="$APP_PREFIX/etc/spm/repo"
+          DB="$APP_PREFIX/var/lib/spm"
+          CACHE="$APP_PREFIX/var/cache/spm"
+          INDEX="$DB/index"
+          mkdir -p "$DB/installed" "$CACHE"
+
+          die() { echo "spm: $*" >&2; exit 1; }
+
+          fetch() {
+            [ -s "$CONF" ] || die "chưa đặt repo: $CONF"
+            r=$(cat "$CONF")
+            case "$r" in
+              http://*|https://*) wget -q -O "$2" "$r/$1" || { rm -f "$2"; return 1; } ;;
+              *) cp "$r/$1" "$2" ;;
+            esac
+          }
+
+          need_index() { [ -s "$INDEX" ] || die "chưa có index, chạy: spm update"; }
+          entry() { grep "^$1|" "$INDEX" | head -n 1 || true; }
+          field() { echo "$1" | cut -d'|' -f"$2"; }
+          inst_ver() { if [ -f "$DB/installed/$1" ]; then head -n 1 "$DB/installed/$1"; fi; }
+
+          install_one() {
+            name="$1"
+            e=$(entry "$name")
+            [ -n "$e" ] || die "không tìm thấy gói: $name"
+            ver=$(field "$e" 2); file=$(field "$e" 3); sum=$(field "$e" 4); deps=$(field "$e" 5)
+            cur=$(inst_ver "$name")
+            if [ "$cur" = "$ver" ]; then echo "$name $ver đã cài."; return 0; fi
+
+            for d in $(echo "$deps" | tr ',' ' '); do
+              [ -n "$d" ] && install_one "$d"
+            done
+
+            echo "Tải $name $ver ..."
+            fetch "$file" "$CACHE/$file" || die "tải thất bại: $file"
+            echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1 \
+              || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
+
+            tmp="$DB/new.list"
+            tar -tzf "$CACHE/$file" | sed 's|^\./||' | grep -v '/$' | grep -v '^$' | sort > "$tmp" || true
+
+            st="$CACHE/stage.$$"
+            rm -rf "$st"; mkdir -p "$st"
+            tar -xzf "$CACHE/$file" -C "$st"
+            while read -r f; do
+              [ -n "$f" ] || continue
+              mkdir -p "$APP_PREFIX/$(dirname "$f")"
+              mv -f "$st/$f" "$APP_PREFIX/$f"
+            done < "$tmp"
+            rm -rf "$st"
+
+            { echo "$ver"; cat "$tmp"; } > "$DB/installed/$name.new"
+            if [ -f "$DB/installed/$name" ]; then
+              tail -n +2 "$DB/installed/$name" | while read -r f; do
+                grep -qxF "$f" "$tmp" || rm -f "$APP_PREFIX/$f"
+              done
+            fi
+            mv "$DB/installed/$name.new" "$DB/installed/$name"
+            rm -f "$tmp"
+            echo "Đã cài $name $ver vào $APP_PREFIX"
+          }
+
+          remove_one() {
+            [ -f "$DB/installed/$1" ] || die "$1 chưa được cài"
+            tail -n +2 "$DB/installed/$1" | while read -r f; do rm -f "$APP_PREFIX/$f"; done
+            rm -f "$DB/installed/$1"
+            echo "Đã gỡ $1."
+          }
+
+          upgrade_all() {
+            n=0
+            for f in "$DB"/installed/*; do
+              [ -f "$f" ] || continue
+              name=$(basename "$f")
+              e=$(entry "$name")
+              [ -n "$e" ] || continue
+              [ "$(head -n 1 "$f")" = "$(field "$e" 2)" ] && continue
+              install_one "$name"
+              n=$((n+1))
+            done
+            echo "Đã nâng cấp $n gói."
+          }
+
+          usage() {
+            echo "Dùng: spm update | upgrade | up | install <gói...> | remove <gói...> | list | search <từ khoá>"
+            exit 1
+          }
+
+          cmd=${1:-help}
+          if [ $# -gt 0 ]; then shift; fi
+          case "$cmd" in
+            update)  fetch index "$INDEX.tmp" || die "không tải được index"
+                     mv "$INDEX.tmp" "$INDEX"; echo "Đã cập nhật: $(wc -l < "$INDEX") gói." ;;
+            upgrade) need_index; upgrade_all ;;
+            up)      fetch index "$INDEX.tmp" || die "không tải được index"
+                     mv "$INDEX.tmp" "$INDEX"; upgrade_all ;;
+            install) need_index; [ $# -gt 0 ] || usage; for p in "$@"; do install_one "$p"; done ;;
+            remove)  [ $# -gt 0 ] || usage; for p in "$@"; do remove_one "$p"; done ;;
+            list)    for f in "$DB"/installed/*; do
+                       if [ -f "$f" ]; then echo "$(basename "$f") $(head -n 1 "$f")"; fi
+                     done ;;
+            search)  need_index; [ $# -gt 0 ] || usage; grep -i "$1" "$INDEX" | cut -d'|' -f1,2 | tr '|' ' ' || true ;;
+            *)       usage ;;
+          esac
+          SPM_ASSET
+          chmod 755 "$GITHUB_WORKSPACE/app/src/main/assets/spm"
+
+          build_abi() {
+            local ABI="$1"
+            local CC_BIN="$2"
+            local B_DIR="$WORK_DIR/build_$ABI"
+            local STAGE_DIR="$WORK_DIR/stage_$ABI"
+            local ASSET_ABI_DIR="$GITHUB_WORKSPACE/app/src/main/assets/$ABI"
+            local REPO_ABI_DIR="$GITHUB_WORKSPACE/spm-repo/$ABI"
+
+            echo "🔨 Building BusyBox $BB_VER for $ABI ($CC_BIN)..."
+            rm -rf "$B_DIR" "$STAGE_DIR"
+            cp -a "$WORK_DIR/src" "$B_DIR"
+            cd "$B_DIR"
+
+            for p in "$TERMUX_RAW/patches"/*.patch; do
+              [ -f "$p" ] || continue
+              patch -p1 --batch --forward < "$p" >/dev/null 2>&1 || true
+            done
+
+            sed -i 's/struct in6_ifreq/struct bb_in6_ifreq/g' networking/interface.c networking/ifconfig.c
+            sed -i 's/syncfs(fd);/sync();/g' coreutils/sync.c
+
+            if [ -s "$TERMUX_RAW/busybox.config" ]; then
+              cp "$TERMUX_RAW/busybox.config" .config
+            else
+              make defconfig >/dev/null
+            fi
+
+            set_n() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "# CONFIG_$1 is not set" >> .config; }
+            set_y() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=y" >> .config; }
+            set_str() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=\"$2\"" >> .config; }
+
+            set_str PREFIX "/data/data/com.tgfn.scratch/files/usr"
+            set_str FEATURE_CROND_DIR "/data/data/com.tgfn.scratch/files/usr/var/spool/cron"
+            set_str SV_DEFAULT_SERVICE_DIR "/data/data/com.tgfn.scratch/files/usr/var/service"
+
+            for opt in \
+              SELINUX FEATURE_SHARED_BUSYBOX BUILD_LIBBUSYBOX FEATURE_SYSLOG LOGGER \
+              SYSLOGD KLOGD LOGREAD IFCONFIG TC MOUNT LOADFONT SETFONT HOSTID LOGNAME \
+              FEATURE_HAVE_RPC FEATURE_INETD_RPC FEATURE_UTMP FEATURE_WTMP \
+              HALT POWEROFF REBOOT RUNLEVEL SU CONSPY ETHER_WAKE SEEDRNG
+            do
+              set_n "$opt"
+            done
+
+            yes "" | make oldconfig >/dev/null 2>&1 || true
+
+            make -k -j"$(nproc)" CC="$TOOLCHAIN/$CC_BIN" EXTRA_CFLAGS="-w -D_GNU_SOURCE" > "$WORK_DIR/build_$ABI.log" 2>&1 || true
+            if [ ! -x busybox ]; then
+              echo "❌ Build failed for $ABI. Top errors:"
+              grep -E "error:|undefined" "$WORK_DIR/build_$ABI.log" | head -n 30 || true
+              exit 1
+            fi
+
+            mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR"
+            cp busybox "$STAGE_DIR/bin/busybox"
+            cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$STAGE_DIR/bin/spm"
+            chmod 755 "$STAGE_DIR/bin/busybox" "$STAGE_DIR/bin/spm"
+
+            cp "$STAGE_DIR/bin/busybox" "$ASSET_ABI_DIR/busybox"
+            cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
+            chmod 755 "$ASSET_ABI_DIR/busybox" "$ASSET_ABI_DIR/spm"
+
+            local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
+            tar -czf "$REPO_ABI_DIR/$PKG_NAME" --owner=0 --group=0 -C "$STAGE_DIR" .
+            local SUM
+            SUM=$(sha256sum "$REPO_ABI_DIR/$PKG_NAME" | cut -d' ' -f1)
+            printf "busybox|%s-1|%s|%s|\n" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
+
+            cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
+            cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
+            cd "$GITHUB_WORKSPACE"
+          }
+
+          build_abi "arm64-v8a"   "aarch64-linux-android24-clang"
+          build_abi "armeabi-v7a" "armv7a-linux-androideabi24-clang"
+          build_abi "x86_64"      "x86_64-linux-android24-clang"
+          build_abi "x86"         "i686-linux-android24-clang"
+
+          find "$GITHUB_WORKSPACE/app/src/main/assets" -type f | sort
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Release APK
+        env:
+          RELEASE_STORE_FILE: ${{ github.workspace }}/release.keystore
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD != '' && secrets.RELEASE_STORE_PASSWORD || 'scratchpass' }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_ALIAS || 'scratch' }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD != '' && secrets.RELEASE_KEY_PASSWORD || 'scratchpass' }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify APK signature
+        run: |
+          keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | grep -E "Owner:|Issuer:|SHA256:" || true
+          ls -lh app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload Release APK & spm repos
+        uses: actions/upload-artifact@v4
+        with:
+          name: com-tgfn-scratch-release-apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            spm-repo/**
