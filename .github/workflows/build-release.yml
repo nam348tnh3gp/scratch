@@ -37,16 +37,36 @@ jobs:
           NDK_HOME="$SDK_ROOT/ndk/26.3.11579264"
           echo "ANDROID_NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
 
-      - name: Build BusyBox & spm packages for 4 ABIs
+      - name: Build BusyBox & spm packages for 4 ABIs (using Termux config & patches)
         run: |
           BB_VER=1.36.1
           NDK_HOME="${ANDROID_NDK_HOME:-$GITHUB_WORKSPACE/android-sdk/ndk/26.3.11579264}"
           TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           WORK_DIR="$GITHUB_WORKSPACE/.bb-build"
+          TERMUX_RAW="$WORK_DIR/termux-busybox"
           rm -rf "$WORK_DIR" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
-          mkdir -p "$WORK_DIR/src" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
+          mkdir -p "$WORK_DIR/src" "$TERMUX_RAW/patches" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
 
           wget -qO- "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" | tar -xjf - --strip-components=1 -C "$WORK_DIR/src"
+
+          wget -q "https://raw.githubusercontent.com/termux/termux-packages/master/packages/busybox/busybox.config" -O "$TERMUX_RAW/busybox.config" || true
+          curl -fsSL "https://api.github.com/repos/termux/termux-packages/contents/packages/busybox" -o "$TERMUX_RAW/pkg_meta.json" || true
+          if [ -s "$TERMUX_RAW/pkg_meta.json" ]; then
+            TERMUX_RAW="$TERMUX_RAW" python3 - << 'PYEOF'
+import json, urllib.request, os
+
+meta_path = os.environ["TERMUX_RAW"] + "/pkg_meta.json"
+out_dir = os.environ["TERMUX_RAW"] + "/patches"
+with open(meta_path, "r", encoding="utf-8") as f:
+    items = json.load(f)
+for item in items:
+    name = item.get("name", "")
+    url = item.get("download_url", "")
+    if name.endswith(".patch") and url:
+        urllib.request.urlretrieve(url, os.path.join(out_dir, name))
+print("Downloaded patches:", sorted(os.listdir(out_dir)))
+PYEOF
+          fi
 
           cat << 'SPM_ASSET' > "$GITHUB_WORKSPACE/app/src/main/assets/spm"
           #!/bin/sh
@@ -174,11 +194,20 @@ jobs:
             cp -a "$WORK_DIR/src" "$B_DIR"
             cd "$B_DIR"
 
+            for p in "$TERMUX_RAW/patches"/*.patch; do
+              [ -f "$p" ] || continue
+              patch -p1 --batch --forward < "$p" >/dev/null 2>&1 || true
+            done
+
             sed -i 's/struct in6_ifreq/struct bb_in6_ifreq/g' networking/interface.c networking/ifconfig.c
-            # Bionic không có syncfs() ở API thấp: thay bằng sync() hoặc tắt CONFIG_SYNC
             sed -i 's/syncfs(fd);/sync();/g' coreutils/sync.c
 
-            make defconfig >/dev/null
+            if [ -s "$TERMUX_RAW/busybox.config" ]; then
+              cp "$TERMUX_RAW/busybox.config" .config
+            else
+              make defconfig >/dev/null
+            fi
+
             set_n() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "# CONFIG_$1 is not set" >> .config; }
             set_y() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=y" >> .config; }
             set_str() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=\"$2\"" >> .config; }
@@ -186,20 +215,16 @@ jobs:
             set_str PREFIX "/data/data/com.tgfn.scratch/files/usr"
             set_str FEATURE_CROND_DIR "/data/data/com.tgfn.scratch/files/usr/var/spool/cron"
             set_str SV_DEFAULT_SERVICE_DIR "/data/data/com.tgfn.scratch/files/usr/var/service"
-            set_n SELINUX
-            set_n FEATURE_SHARED_BUSYBOX
-            set_n BUILD_LIBBUSYBOX
-            set_n FEATURE_SYSLOG
-            set_n LOGGER
-            set_n IFCONFIG
-            set_n TC
-            set_n MOUNT
-            set_n LOADFONT
-            set_n SETFONT
-            set_n HOSTID
-            set_n LOGNAME
-            set_n FEATURE_HAVE_RPC
-            set_n FEATURE_INETD_RPC
+
+            for opt in \
+              SELINUX FEATURE_SHARED_BUSYBOX BUILD_LIBBUSYBOX FEATURE_SYSLOG LOGGER \
+              SYSLOGD KLOGD LOGREAD IFCONFIG TC MOUNT LOADFONT SETFONT HOSTID LOGNAME \
+              FEATURE_HAVE_RPC FEATURE_INETD_RPC FEATURE_UTMP FEATURE_WTMP \
+              HALT POWEROFF REBOOT RUNLEVEL SU CONSPY ETHER_WAKE SEEDRNG
+            do
+              set_n "$opt"
+            done
+
             yes "" | make oldconfig >/dev/null 2>&1 || true
 
             make -k -j"$(nproc)" CC="$TOOLCHAIN/$CC_BIN" EXTRA_CFLAGS="-w -D_GNU_SOURCE" > "$WORK_DIR/build_$ABI.log" 2>&1 || true
