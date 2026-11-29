@@ -40,11 +40,14 @@ jobs:
 
       - name: Build BusyBox & spm packages for 4 ABIs (using Termux config & patches)
         run: |
+          set -e
+
           BB_VER=1.36.1
           NDK_HOME="${ANDROID_NDK_HOME:-$GITHUB_WORKSPACE/android-sdk/ndk/26.3.11579264}"
           TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           WORK_DIR="$GITHUB_WORKSPACE/.bb-build"
           TERMUX_RAW="$WORK_DIR/termux-busybox"
+
           rm -rf "$WORK_DIR" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
           mkdir -p "$WORK_DIR/src" "$TERMUX_RAW/patches" "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/spm-repo"
 
@@ -52,6 +55,7 @@ jobs:
 
           wget -q "https://raw.githubusercontent.com/termux/termux-packages/master/packages/busybox/busybox.config" -O "$TERMUX_RAW/busybox.config" || true
           curl -fsSL "https://api.github.com/repos/termux/termux-packages/contents/packages/busybox" -o "$TERMUX_RAW/pkg_meta.json" || true
+
           if [ -s "$TERMUX_RAW/pkg_meta.json" ]; then
             export TERMUX_RAW
             python3 - << 'PYEOF'
@@ -61,13 +65,16 @@ jobs:
 
           meta_path = os.path.join(os.environ["TERMUX_RAW"], "pkg_meta.json")
           out_dir = os.path.join(os.environ["TERMUX_RAW"], "patches")
+
           with open(meta_path, "r", encoding="utf-8") as f:
               items = json.load(f)
+
           for item in items:
               name = item.get("name", "")
               url = item.get("download_url", "")
               if name.endswith(".patch") and url:
                   urllib.request.urlretrieve(url, os.path.join(out_dir, name))
+
           print("Downloaded patches:", sorted(os.listdir(out_dir)))
           PYEOF
           fi
@@ -122,19 +129,23 @@ jobs:
             st="$CACHE/stage.$$"
             rm -rf "$st"; mkdir -p "$st"
             tar -xzf "$CACHE/$file" -C "$st"
+
             while read -r f; do
               [ -n "$f" ] || continue
               mkdir -p "$APP_PREFIX/$(dirname "$f")"
               mv -f "$st/$f" "$APP_PREFIX/$f"
             done < "$tmp"
+
             rm -rf "$st"
 
             { echo "$ver"; cat "$tmp"; } > "$DB/installed/$name.new"
+
             if [ -f "$DB/installed/$name" ]; then
               tail -n +2 "$DB/installed/$name" | while read -r f; do
                 grep -qxF "$f" "$tmp" || rm -f "$APP_PREFIX/$f"
               done
             fi
+
             mv "$DB/installed/$name.new" "$DB/installed/$name"
             rm -f "$tmp"
             echo "Đã cài $name $ver vào $APP_PREFIX"
@@ -168,6 +179,7 @@ jobs:
 
           cmd=${1:-help}
           if [ $# -gt 0 ]; then shift; fi
+
           case "$cmd" in
             update)  fetch index "$INDEX.tmp" || die "không tải được index"
                      mv "$INDEX.tmp" "$INDEX"; echo "Đã cập nhật: $(wc -l < "$INDEX") gói." ;;
@@ -183,62 +195,94 @@ jobs:
             *)       usage ;;
           esac
           SPM_ASSET
+
           chmod 755 "$GITHUB_WORKSPACE/app/src/main/assets/spm"
 
           build_abi() {
             local ABI="$1"
             local CC_BIN="$2"
+            local ARCH_NAME="$3"
             local B_DIR="$WORK_DIR/build_$ABI"
             local STAGE_DIR="$WORK_DIR/stage_$ABI"
             local ASSET_ABI_DIR="$GITHUB_WORKSPACE/app/src/main/assets/$ABI"
             local REPO_ABI_DIR="$GITHUB_WORKSPACE/spm-repo/$ABI"
 
             echo "🔨 Building BusyBox $BB_VER for $ABI ($CC_BIN)..."
+
             rm -rf "$B_DIR" "$STAGE_DIR"
             cp -a "$WORK_DIR/src" "$B_DIR"
             cd "$B_DIR"
 
+            # Áp dụng các patch của Termux
             for p in "$TERMUX_RAW/patches"/*.patch; do
               [ -f "$p" ] || continue
               patch -p1 --batch --forward < "$p" >/dev/null 2>&1 || true
             done
 
+            # Các bản vá tương thích bổ sung
             sed -i 's/struct in6_ifreq/struct bb_in6_ifreq/g' networking/interface.c networking/ifconfig.c
             sed -i 's/syncfs(fd);/sync();/g' coreutils/sync.c
 
+            # Cấu hình dựa trên bản Termux đã build thành công
             if [ -s "$TERMUX_RAW/busybox.config" ]; then
               cp "$TERMUX_RAW/busybox.config" .config
             else
               make defconfig >/dev/null
             fi
 
-            set_n() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "# CONFIG_$1 is not set" >> .config; }
-            set_y() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=y" >> .config; }
-            set_str() { sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config; echo "CONFIG_$1=\"$2\"" >> .config; }
+            set_n() {
+              sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config
+              echo "# CONFIG_$1 is not set" >> .config
+            }
 
-            set_str PREFIX "/data/data/com.tgfn.scratch/files/usr"
-            set_str FEATURE_CROND_DIR "/data/data/com.tgfn.scratch/files/usr/var/spool/cron"
-            set_str SV_DEFAULT_SERVICE_DIR "/data/data/com.tgfn.scratch/files/usr/var/service"
+            set_str() {
+              sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config
+              echo "CONFIG_$1=\"$2\"" >> .config
+            }
+
+            # Đồng bộ các thiết lập từ build-scratch.sh
+            set_str CROSS_COMPILER_PREFIX ""
+            set_str SYSROOT ""
+            set_str EXTRA_CFLAGS ""
+            set_str EXTRA_LDFLAGS ""
+            set_str EXTRA_LDLIBS ""
+            set_str PREFIX "./_install"
+            set_str FEATURE_CROND_DIR "/var/spool/cron"
+            set_str SV_DEFAULT_SERVICE_DIR "/var/service"
+
+            # Loại bỏ placeholder Termux chưa được thay thế
+            sed -i -E 's/@TERMUX_[A-Za-z0-9_]+@//g' .config
 
             for opt in \
-              SELINUX FEATURE_SHARED_BUSYBOX BUILD_LIBBUSYBOX FEATURE_SYSLOG LOGGER \
-              SYSLOGD KLOGD LOGREAD IFCONFIG TC MOUNT LOADFONT SETFONT HOSTID LOGNAME \
+              STATIC SELINUX FEATURE_SHARED_BUSYBOX BUILD_LIBBUSYBOX \
+              FEATURE_SYSLOG LOGGER SYSLOGD KLOGD LOGREAD \
+              IFCONFIG TC MOUNT LOADFONT SETFONT HOSTID LOGNAME \
               FEATURE_HAVE_RPC FEATURE_INETD_RPC FEATURE_UTMP FEATURE_WTMP \
               HALT POWEROFF REBOOT RUNLEVEL SU CONSPY ETHER_WAKE SEEDRNG
             do
               set_n "$opt"
             done
 
+            # Chuẩn hóa cấu hình
             yes "" | make oldconfig >/dev/null 2>&1 || true
 
-            make -k -j"$(nproc)" CC="$TOOLCHAIN/$CC_BIN" EXTRA_CFLAGS="-w -D_GNU_SOURCE" > "$WORK_DIR/build_$ABI.log" 2>&1 || true
+            # Build cho đúng kiến trúc ABI
+            make -k -j"$(nproc)" \
+              ARCH="$ARCH_NAME" \
+              CC="$TOOLCHAIN/$CC_BIN" \
+              EXTRA_CFLAGS="-w -D_GNU_SOURCE" \
+              > "$WORK_DIR/build_$ABI.log" 2>&1 || true
+
             if [ ! -x busybox ]; then
               echo "❌ Build failed for $ABI. Top errors:"
               grep -E "error:|undefined" "$WORK_DIR/build_$ABI.log" | head -n 30 || true
+              echo "Build log: $WORK_DIR/build_$ABI.log"
               exit 1
             fi
 
+            # Stage BusyBox và SPM
             mkdir -p "$STAGE_DIR/bin" "$ASSET_ABI_DIR" "$REPO_ABI_DIR"
+
             cp busybox "$STAGE_DIR/bin/busybox"
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$STAGE_DIR/bin/spm"
             chmod 755 "$STAGE_DIR/bin/busybox" "$STAGE_DIR/bin/spm"
@@ -247,22 +291,39 @@ jobs:
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
             chmod 755 "$ASSET_ABI_DIR/busybox" "$ASSET_ABI_DIR/spm"
 
+            # Đóng gói BusyBox thành gói SPM
             local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
-            tar -czf "$REPO_ABI_DIR/$PKG_NAME" --owner=0 --group=0 -C "$STAGE_DIR" .
+
+            tar -czf "$REPO_ABI_DIR/$PKG_NAME" \
+              --owner=0 --group=0 -C "$STAGE_DIR" .
+
             local SUM
             SUM=$(sha256sum "$REPO_ABI_DIR/$PKG_NAME" | cut -d' ' -f1)
+
             printf "busybox|%s-1|%s|%s|\n" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
 
             cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
             cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
+
+            echo "✅ Built $ABI"
+            file "$ASSET_ABI_DIR/busybox"
+
             cd "$GITHUB_WORKSPACE"
           }
 
-          build_abi "arm64-v8a"   "aarch64-linux-android24-clang"
-          build_abi "armeabi-v7a" "armv7a-linux-androideabi24-clang"
-          build_abi "x86_64"      "x86_64-linux-android24-clang"
-          build_abi "x86"         "i686-linux-android24-clang"
+          # Build đủ 4 kiến trúc Android
+          build_abi "arm64-v8a"   "aarch64-linux-android24-clang" "arm64"
+          build_abi "armeabi-v7a" "armv7a-linux-androideabi24-clang" "arm"
+          build_abi "x86_64"      "x86_64-linux-android24-clang" "x86_64"
+          build_abi "x86"         "i686-linux-android24-clang" "i386"
 
+          echo "==> Kiểm tra ELF của 4 ABI"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            echo "---- $abi ----"
+            file "$GITHUB_WORKSPACE/app/src/main/assets/$abi/busybox"
+          done
+
+          echo "==> Danh sách assets"
           find "$GITHUB_WORKSPACE/app/src/main/assets" -type f | sort
 
       - name: Setup Gradle
