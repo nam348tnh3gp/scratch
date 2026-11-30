@@ -11,8 +11,8 @@ android {
         applicationId = "com.tgfn.scratch"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         }
@@ -31,10 +31,16 @@ android {
     }
 
     packaging {
-        // Cần để libbusybox.so / libptyexec.so được giải nén ra nativeLibraryDir và chạy được như file thực thi.
+        // Cần để libbusybox.so / libtermux.so được giải nén ra nativeLibraryDir và chạy được như file thực thi.
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+
+    lint {
+        // Mã terminal của Termux (vendored) không cần chặn build vì cảnh báo lint.
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 
     buildTypes {
@@ -62,5 +68,6 @@ android {
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.annotation:annotation:1.9.0")
     implementation("com.google.android.material:material:1.12.0")
 }

@@ -310,11 +310,12 @@ jobs:
             cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
             cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
 
-            # Helper PTY (Ctrl+C thật + màu) -> libptyexec.so cùng thư mục với libbusybox.so
-            "$TOOLCHAIN/$CC_BIN" -O2 -Wall -D_GNU_SOURCE \
-              -o "$JNILIB_ABI_DIR/libptyexec.so" "$GITHUB_WORKSPACE/native/ptyexec.c"
-            chmod 755 "$JNILIB_ABI_DIR/libptyexec.so"
-            file "$JNILIB_ABI_DIR/libptyexec.so"
+            # JNI PTY của Termux (terminal-emulator) -> libtermux.so, được JNI.java nạp bằng System.loadLibrary("termux")
+            "$TOOLCHAIN/$CC_BIN" -std=c11 -D_GNU_SOURCE -Wall -Wextra -Os -fPIC -shared \
+              -fno-stack-protector -Wl,--gc-sections -Wl,-z,max-page-size=16384 \
+              -o "$JNILIB_ABI_DIR/libtermux.so" "$GITHUB_WORKSPACE/native/termux.c"
+            chmod 755 "$JNILIB_ABI_DIR/libtermux.so"
+            file "$JNILIB_ABI_DIR/libtermux.so"
 
             echo "✅ Built $ABI"
             file "$ASSET_ABI_DIR/busybox"
