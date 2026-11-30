@@ -23,7 +23,7 @@ import tarfile
 def read_ar(path):
     members = {}
     with open(path, "rb") as f:
-        if f.read(8) != b"!<arch>\n"::
+        if f.read(8) != b"!<arch>\n":
             raise ValueError("không phải ar: " + path)
         while True:
             hdr = f.read(60)

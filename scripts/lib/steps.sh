@@ -1,0 +1,96 @@
+# shellcheck shell=bash
+# Các bước build mặc định. Công thức packages/<tên>/build.sh có thể ghi đè bằng hook:
+#   pkg_fetch_extra  pkg_patch  pkg_pre_configure  pkg_configure  pkg_make  pkg_make_install  pkg_post_install
+# Mọi bước chạy chung một subshell nên biến đặt trong hook vẫn còn ở bước sau.
+
+has_hook() { declare -F "$1" >/dev/null; }
+
+step_fetch() {
+  [ -n "${PKG_SRCURL:-}" ] || die "$PKG_NAME: thiếu PKG_SRCURL"
+  fetch_verified "$PKG_SRCURL" "$(basename "$PKG_SRCURL")" "${PKG_SHA256:-}"
+  SRC_ARCHIVE="$FETCHED"
+  if has_hook pkg_fetch_extra; then pkg_fetch_extra; fi
+}
+
+step_extract() {
+  rm -rf "$SRC_DIR"; mkdir -p "$SRC_DIR" "$BUILD_DIR" "$STAGE"
+  tar -xf "$SRC_ARCHIVE" -C "$SRC_DIR" --strip-components=1
+  if [ "${PKG_BUILD_IN_SRC:-0}" = 1 ]; then BUILD_DIR="$SRC_DIR"; fi
+}
+
+step_patch() {
+  local p
+  for p in "$PKG_DIR"/*.patch; do
+    [ -f "$p" ] || continue
+    log "vá $(basename "$p")"
+    subst < "$p" | patch -d "$SRC_DIR" -p1 --batch --forward -s || die "patch lỗi: $p"
+  done
+  if has_hook pkg_patch; then (cd "$SRC_DIR" && pkg_patch); fi
+}
+
+step_configure() {
+  if has_hook pkg_pre_configure; then (cd "$SRC_DIR" && pkg_pre_configure); fi
+  cd "$BUILD_DIR"
+  if has_hook pkg_configure; then pkg_configure; return; fi
+  local args=(--prefix="$SCRATCH_PREFIX" --sysconfdir="$SCRATCH_PREFIX/etc"
+              --localstatedir="$SCRATCH_PREFIX/var" --disable-nls)
+  if [ -n "$HOST_TRIPLE" ]; then
+    args+=(--host="$HOST_TRIPLE" --build="$(gcc -dumpmachine)")
+  fi
+  "$SRC_DIR/configure" "${args[@]}" "${PKG_CONFIGURE_ARGS[@]}"
+}
+
+step_make() {
+  cd "$BUILD_DIR"
+  if has_hook pkg_make; then pkg_make; else make -j"$JOBS"; fi
+}
+
+step_install() {
+  cd "$BUILD_DIR"
+  if has_hook pkg_make_install; then pkg_make_install; else make install DESTDIR="$STAGE"; fi
+  if has_hook pkg_post_install; then (cd "$STAGE$SCRATCH_PREFIX" && pkg_post_install); fi
+}
+
+# Tương đương termux_step_massage: dọn, strip, sửa shebang, kiểm tra đường dẫn cứng.
+step_massage() {
+  local root="$STAGE$SCRATCH_PREFIX" f outside rel leaks
+  [ -d "$root" ] || die "$PKG_NAME: không có $root sau install (make install bỏ qua DESTDIR/prefix?)"
+
+  outside=$(find "$STAGE" \( -type f -o -type l \) -not -path "$root/*" | head -5)
+  [ -z "$outside" ] || die "$PKG_NAME: có file nằm ngoài prefix: $outside"
+
+  rm -rf "$root"/share/doc "$root"/share/info "$root"/share/locale "$root"/share/gtk-doc
+  find "$root" -name '*.la' -delete
+
+  while IFS= read -r f; do
+    rel="${f#"$root"/}"
+    if is_elf "$f"; then
+      case "$f" in *.a) ;; *) "$STRIP" --strip-unneeded "$f" 2>/dev/null || true ;; esac
+      # Cảnh báo đường dẫn cứng ngoài prefix (nguyên nhân hay gặp: /tmp, /etc, /usr, /bin).
+      leaks=$(LC_ALL=C grep -aoE '(^|[^A-Za-z0-9_./-])/(etc|usr|tmp|var|bin|sbin)(/[A-Za-z0-9_.+-]+)*' "$f" \
+                | sed 's|^[^/]*||' | sort -u | head -8 | tr '\n' ' ' || true)
+      [ -z "$leaks" ] || warn "$PKG_NAME: $rel chứa đường dẫn ngoài prefix: $leaks"
+    elif [ "$(head -c2 "$f" 2>/dev/null)" = '#!' ]; then
+      case "$rel" in
+        bin/*|sbin/*|libexec/*)
+          sed -i -E \
+            -e "1s@^#![[:space:]]*(/usr)?/bin/env[[:space:]]+([^[:space:]]+)@#!$SCRATCH_PREFIX/bin/\\2@" \
+            -e "1s@^#![[:space:]]*(/usr)?/bin/([^[:space:]/]+)@#!$SCRATCH_PREFIX/bin/\\2@" "$f" ;;
+      esac
+    fi
+  done < <(find "$root" -type f)
+
+  if grep -rlaF "com.termux" "$root" 2>/dev/null | head -3 | grep -q .; then
+    die "$PKG_NAME: vẫn còn chuỗi com.termux trong gói"
+  fi
+}
+
+step_pack() {
+  local ver="$PKG_VERSION-${PKG_REVISION:-0}" deps
+  deps=$(echo "${PKG_DEPENDS:-}" | tr ',' '\n' | sed -E 's/\([^)]*\)//g; s/[[:space:]]//g' | grep -v '^$' | paste -sd, - || true)
+  mkdir -p "$OUT_DIR"
+  TGFN_APP_PACKAGE="$SCRATCH_APP_PACKAGE" \
+    bash "$SCRIPT_DIR/make-deb.sh" "$PKG_NAME" "$ver" "$ARCH" "$STAGE$SCRATCH_PREFIX" "$OUT_DIR" \
+    "$deps" "${PKG_DESCRIPTION:-$PKG_NAME}" >/dev/null
+  log "đã tạo $OUT_DIR/${PKG_NAME}_${ver}_${ARCH}.deb"
+}

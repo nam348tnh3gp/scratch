@@ -1,0 +1,63 @@
+name: Build packages (scratch-build, không dùng Termux)
+
+# Thay build-termux-packages.yml: không clone termux-packages, không Docker.
+# Công thức nằm ở packages/<tên>/build.sh, toolchain là NDK r26d, prefix cứng com.tgfn.scratch.
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Danh sách gói (cách nhau bằng dấu cách), vd: bash ncurses"
+        required: true
+        default: "bash"
+      arch:
+        description: "aarch64 | arm | i686 | x86_64 | all"
+        required: true
+        default: "all"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'all' && '["aarch64","arm","x86_64","i686"]' || format('["{0}"]', inputs.arch)) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Công cụ trên máy build
+        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r26d
+
+      - name: Selftest pipeline
+        run: bash tests/selftest.sh
+
+      - name: Build
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: bash scripts/scratch-build.sh -a "${{ matrix.arch }}" -o output ${{ inputs.packages }}
+
+      - name: Đưa .deb lên release "packages"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh output
+          gh release view packages >/dev/null 2>&1 || gh release create packages --title "spm packages" \
+            --notes "File .deb cho spm (prefix /data/data/com.tgfn.scratch/files/usr). Index nằm trên GitHub Pages." || true
+          gh release upload packages output/*.deb --clobber
+
+  publish:
+    needs: build
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-repo.yml
