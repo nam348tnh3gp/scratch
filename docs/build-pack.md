@@ -7,7 +7,7 @@ của Termux. Đầu ra là `.deb` (đóng bằng `scripts/make-deb.sh`) để `
 ## Cách dùng
     export ANDROID_NDK_HOME=/path/to/android-ndk-r26d
     scripts/scratch-build.sh --update-sums <gói>     # chỉ khi gói chưa có SHA256SUMS (bash đã có sẵn)
-    scripts/scratch-build.sh -a aarch64 bash        # ra output/ncurses_*.deb, output/bash_*.deb
+    scripts/scratch-build.sh -a aarch64 bash        # build ncurses -> readline -> bash, ra output/*.deb
     scripts/scratch-build.sh -a all bash            # 4 ABI
     tests/selftest.sh                               # kiểm tra pipeline bằng gcc, không cần NDK/mạng
 
@@ -30,12 +30,20 @@ còn sót trong ELF (đây là lỗi hay gặp nhất khi không có patch của
 
 ## So với Termux
 - Không có termux-exec, termux-elf-cleaner, bộ patch riêng của Termux → mỗi gói phải tự xử lý đường dẫn cứng
-  (xem `pkg_patch` của bash). Cảnh báo ở massage giúp phát hiện sót.
+  (bash dùng các `packages/bash/*.patch`). Cảnh báo ở massage giúp phát hiện sót.
 - Không tự có repo prebuilt: mọi phụ thuộc build từ source qua chính công thức của repo này.
 
+## Nguồn gốc patch (NOTICE)
+Các patch đường dẫn trong `packages/bash`, `packages/readline`, `packages/ncurses`, file `etc-profile`, `etc-bash.bashrc`, `inputrc`
+và danh sách sha256 patch upstream được lấy từ termux-packages (giấy phép áp dụng cho patch của gói tương ứng,
+xem LICENSE.md của termux-packages), chỉ đổi `@TERMUX_PREFIX@` thành `@SCRATCH_PREFIX@` và bỏ phần riêng của Termux
+(command-not-found, libandroid-support). Termux còn vá thẳng sysroot NDK (`ndk-patches/*/grp.h.patch`, `pwd.h.patch`...);
+pack này thay bằng `packages/bash/compat-grp.h` (stub getgrent/getpwent... cho API 24, chèn bằng `-include`).
+Các patch sysroot khác của Termux (paths.h, stdio.h, unistd.h...) CHƯA được mang sang: gói nào cần thì sẽ lộ ra khi build.
+
 ## Cần biết trước khi tin kết quả
-1. **Công thức bash/ncurses chưa build thử với nguồn thật** (môi trường soạn không có mạng/NDK). Pipeline đã qua
-   `tests/selftest.sh`; `sha256` của tarball ghi theo trí nhớ, build sẽ dừng nếu sai. Patch bash dùng `--update-sums` (TOFU).
+1. **Công thức bash/readline/ncurses chưa qua build thật hoàn chỉnh**: pipeline qua `tests/selftest.sh`; ncurses (bản cũ) đã build được trên CI.
+   Patch Termux áp bằng `patch -p1` nên lệch phiên bản sẽ dừng build với tên patch lỗi.
 2. `targetSdk = 35`: từ Android 10, app không `exec` được file ghi được trong `/data/data/<app>/files`. busybox chạy được vì nằm ở
    `jniLibs` (`libbusybox.so`). Binary cài bằng spm (bash...) sẽ bị SELinux chặn nếu chạy trực tiếp. Hướng xử lý: targetSdk ≤ 28
    (cách Termux đang làm), hoặc chạy qua `/system/bin/linker64 <binary>`, hoặc proot. Cần quyết định trước khi phát hành gói.
