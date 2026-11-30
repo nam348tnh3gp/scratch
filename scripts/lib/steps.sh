@@ -37,13 +37,24 @@ step_configure() {
   if [ -n "$HOST_TRIPLE" ]; then
     args+=(--host="$HOST_TRIPLE" --build="$(gcc -dumpmachine)")
   fi
+  # Smoke-test cross compiler/linker trước configure; không chạy binary target.
+  local ctest="$BUILD_DIR/.scratch-cc-test.c" cbin="$BUILD_DIR/.scratch-cc-test"
+  printf 'int main(void){return 0;}\\n' > "$ctest"
+  log "Kiểm tra cross compiler: $CC"
+  if ! "$CC" $CPPFLAGS $CFLAGS "$ctest" $LDFLAGS -o "$cbin"; then
+    die "$PKG_NAME: cross compiler/linker test thất bại; xem command ở log phía trên"
+  fi
+  rm -f "$ctest" "$cbin"
+
   if ! "$SRC_DIR/configure" "${args[@]}" "${PKG_CONFIGURE_ARGS[@]}"; then
     local cfglog="$BUILD_DIR/config.log"
     if [ -f "$cfglog" ]; then
-      log "$PKG_NAME: trích lỗi cuối trong config.log:"
-      tail -n 80 "$cfglog" >&2
+      log "$PKG_NAME: trích lỗi compiler/linker trong config.log:"
+      grep -n -B 12 -A 25 -E 'conftest|error:|undefined reference|clang:|ld.lld:' "$cfglog" | tail -n 160 >&2 || true
+      log "config.log tail:"
+      tail -n 50 "$cfglog" >&2
     fi
-    die "$PKG_NAME: configure thất bại (xem config.log ở trên; chạy lại với --keep để giữ file)"
+    die "$PKG_NAME: configure thất bại (chạy với --keep để giữ config.log)"
   fi
 }
 

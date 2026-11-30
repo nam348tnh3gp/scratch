@@ -31,10 +31,40 @@ jobs:
       - name: Công cụ trên máy build
         run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch
 
+      # Tự tải/cài NDK r26d nếu runner chưa có; action cung cấp cross compiler cho mọi ABI.
       - uses: nttld/setup-ndk@v1
         id: ndk
         with:
           ndk-version: r26d
+
+      - name: Kiểm tra hoặc khôi phục Android cross-compiler
+        id: toolchain
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_NDK_HOME"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [[ ! -x "$BIN/aarch64-linux-android24-clang" ]]; then
+            echo "::error::NDK r26d đã được setup nhưng thiếu aarch64-linux-android24-clang: $BIN"
+            echo "Kiểm tra lại ndk-version hoặc runner architecture."
+            find "$NDK/toolchains/llvm/prebuilt" -maxdepth 3 -type f -name '*clang' 2>/dev/null | head -30 || true
+            exit 1
+          fi
+          for compiler in \
+            aarch64-linux-android24-clang \
+            armv7a-linux-androideabi24-clang \
+            i686-linux-android24-clang \
+            x86_64-linux-android24-clang; do
+            if [[ -x "$BIN/$compiler" ]]; then
+              echo "OK: $compiler"
+            else
+              echo "Chưa có: $compiler (chỉ ABI được chọn mới bắt buộc)"
+            fi
+          done
+          "$BIN/aarch64-linux-android24-clang" --version
+          echo "ndk-bin=$BIN" >> "$GITHUB_OUTPUT"
 
       - name: Selftest pipeline
         run: bash tests/selftest.sh

@@ -34,9 +34,24 @@ fetch_verified() {
   mkdir -p "$DL_DIR"
   if [ ! -s "$file" ]; then
     log "Tải $url"
-    if ! curl -fsSL --retry 3 -o "$file.part" "$url"; then
+    # Retry mạng lỗi/timeout; dùng temp riêng và xóa nếu toàn bộ retry thất bại.
+    if ! curl -fL --connect-timeout 20 --max-time 90 \
+        --retry 8 --retry-all-errors --retry-delay 2 --retry-max-time 300 \
+        -o "$file.part" "$url"; then
       rm -f "$file.part"
-      die "tải thất bại: $url"
+      # GNU Bash patches: thử mirror dự phòng nếu kernel.org bị timeout.
+      if [[ "$url" == https://mirrors.kernel.org/gnu/bash/bash-*-patches/* ]]; then
+        fallback="${url/https:\/\/mirrors.kernel.org/https:\/\/ftp.gnu.org}"
+        log "Mirror chính lỗi, retry qua $fallback"
+        if ! curl -fL --connect-timeout 20 --max-time 90 \
+            --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 180 \
+            -o "$file.part" "$fallback"; then
+          rm -f "$file.part"
+          die "tải thất bại cả mirror chính và dự phòng: $url"
+        fi
+      else
+        die "tải thất bại sau retry: $url"
+      fi
     fi
     mv "$file.part" "$file"
   fi
