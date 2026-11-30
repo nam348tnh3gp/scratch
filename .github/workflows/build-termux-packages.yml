@@ -1,0 +1,88 @@
+name: Build Termux packages (prefix com.tgfn.scratch)
+
+# Build gói từ https://github.com/termux/termux-packages nhưng với prefix của app
+# (/data/data/com.tgfn.scratch/files/usr). Cách làm theo termux-packages:
+#   1. đổi TERMUX_APP__PACKAGE_NAME trong scripts/properties.sh;
+#   2. build lại Docker image (Dockerfile copy properties.sh nên toolchain/sysroot mang prefix mới);
+#   3. build-package.sh tự bỏ qua việc tải gói dựng sẵn (tên package repo != tên app) nên mọi
+#      phụ thuộc đều được build từ source, mỗi gói ra một file .deb trong thư mục output/.
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Danh sách gói (cách nhau bằng dấu cách), vd: python golang"
+        required: true
+        default: "python"
+      arch:
+        description: "Kiến trúc Termux: aarch64 | arm | i686 | x86_64"
+        required: true
+        default: "aarch64"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Giải phóng ổ đĩa
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Clone termux-packages và đổi prefix
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/termux/termux-packages.git tp
+          cd tp
+          sed -i 's|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME="com.tgfn.scratch"|' scripts/properties.sh
+          grep -n '^TERMUX_APP__PACKAGE_NAME=' scripts/properties.sh
+
+      - name: Build Docker builder image với prefix mới
+        run: |
+          set -euo pipefail
+          cd tp/scripts
+          docker build -t tgfn-package-builder .
+
+      - name: Build gói
+        env:
+          TERMUX_BUILDER_IMAGE_NAME: tgfn-package-builder
+          CONTAINER_NAME: tgfn-package-builder
+        run: |
+          set -euo pipefail
+          cd tp
+          mkdir -p output
+          ./scripts/run-docker.sh ./build-package.sh -a "${{ inputs.arch }}" -o /home/builder/termux-packages/output ${{ inputs.packages }}
+          ls -lh output
+
+      - name: Kiểm tra prefix trong .deb
+        run: |
+          set -euo pipefail
+          cd tp/output
+          for d in *.deb; do
+            echo "== $d"
+            ar p "$d" data.tar.xz | tar -tJ | head -5
+            if ar p "$d" data.tar.xz | tar -tJ | grep -q 'data/data/com.termux/'; then
+              echo "LỖI: $d vẫn chứa đường dẫn com.termux"; exit 1
+            fi
+          done
+
+      - name: Đưa .deb lên release "packages"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view packages >/dev/null 2>&1 || gh release create packages --title "spm packages" \
+            --notes "File .deb cho spm (prefix /data/data/com.tgfn.scratch/files/usr). Index nằm trên GitHub Pages."
+          gh release upload packages tp/output/*.deb --clobber
+
+  publish:
+    needs: build
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-repo.yml
