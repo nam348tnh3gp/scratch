@@ -11,8 +11,8 @@ android {
         applicationId = "com.tgfn.scratch"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         }
@@ -27,6 +27,13 @@ android {
                 keyAlias = System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
             }
+        }
+    }
+
+    packaging {
+        // Cần để libbusybox.so / libptyexec.so được giải nén ra nativeLibraryDir và chạy được như file thực thi.
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
