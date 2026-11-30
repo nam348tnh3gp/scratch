@@ -49,11 +49,14 @@ pkg_patch() {
   # Android không có /etc, /tmp, /usr, /bin: chuyển đường dẫn cứng vào prefix của app.
   sed_checked config-top.h \
     -e "s|^/\* *#define SYS_BASHRC \"/etc/bash.bashrc\" *\*/|#define SYS_BASHRC \"$SCRATCH_PREFIX/etc/bash.bashrc\"|"
+  # Thay chuỗi trong macro theo TÊN macro (không phụ thuộc thứ tự thư mục trong chuỗi gốc).
   sed_checked config-top.h \
-    -e "s|\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:.\"|\"$SCRATCH_PREFIX/bin:/system/bin:.\"|"
+    -e "/#[[:space:]]*define[[:space:]]\{1,\}DEFAULT_PATH_VALUE/,/#[[:space:]]*endif/ s|\"[^\"]*\"|\"$SCRATCH_PREFIX/bin:/system/bin:.\"|"
   sed_checked config-top.h \
-    -e "s|\"/bin:/usr/bin:/sbin:/usr/sbin:/etc:/usr/etc\"|\"$SCRATCH_PREFIX/bin:/system/bin\"|"
-  sed_checked lib/sh/tmpfile.c -e "s|\"/tmp\"|\"$SCRATCH_PREFIX/tmp\"|g"
+    -e "/#[[:space:]]*define[[:space:]]\{1,\}STANDARD_UTILS_PATH/,/#[[:space:]]*endif/ s|\"[^\"]*\"|\"$SCRATCH_PREFIX/bin:/system/bin\"|"
+  # tmpfile.c: nếu 5.3 không còn literal "/tmp" thì chỉ cảnh báo (bước massage vẫn quét /tmp còn sót).
+  sed -i -e "s|\"/tmp\"|\"$SCRATCH_PREFIX/tmp\"|g" lib/sh/tmpfile.c
+  grep -q "$SCRATCH_PREFIX/tmp" lib/sh/tmpfile.c || warn "bash: không vá được /tmp trong lib/sh/tmpfile.c, cần kiểm tra thủ công"
 }
 
 pkg_post_install() {
