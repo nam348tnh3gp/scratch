@@ -39,7 +39,7 @@ step_configure() {
   fi
   # Smoke-test cross compiler/linker trước configure; không chạy binary target.
   local ctest="$BUILD_DIR/.scratch-cc-test.c" cbin="$BUILD_DIR/.scratch-cc-test"
-  printf '%s\\n' 'int main(void) { return 0; }' > "$ctest"
+  printf '%s\n' 'int main(void) { return 0; }' > "$ctest"
   log "Kiểm tra cross compiler: $CC"
   if ! "$CC" $CPPFLAGS $CFLAGS "$ctest" $LDFLAGS -o "$cbin"; then
     die "$PKG_NAME: cross compiler/linker test thất bại; xem command ở log phía trên"
