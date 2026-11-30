@@ -55,9 +55,11 @@ export UPDATE_SUMS ALLOW_UNVERIFIED
 # In ra phụ thuộc của một công thức (chạy trong subshell để không làm bẩn môi trường).
 recipe_deps() {
   (
+    PKG_NAME="$1"
+    PKG_DIR="$PKGS_DIR/$1"
     PKG_DEPENDS=""; PKG_BUILD_DEPENDS=""
     # shellcheck disable=SC1090
-    . "$PKGS_DIR/$1/build.sh"
+    . "$PKG_DIR/build.sh"
     printf '%s,%s' "$PKG_DEPENDS" "$PKG_BUILD_DEPENDS" \
       | tr ',' '\n' | sed -E 's/\([^)]*\)//g; s/[[:space:]]//g' | grep -v '^$' | sort -u | tr '\n' ' '
   )

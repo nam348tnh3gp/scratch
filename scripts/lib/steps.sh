@@ -37,7 +37,14 @@ step_configure() {
   if [ -n "$HOST_TRIPLE" ]; then
     args+=(--host="$HOST_TRIPLE" --build="$(gcc -dumpmachine)")
   fi
-  "$SRC_DIR/configure" "${args[@]}" "${PKG_CONFIGURE_ARGS[@]}"
+  if ! "$SRC_DIR/configure" "${args[@]}" "${PKG_CONFIGURE_ARGS[@]}"; then
+    local cfglog="$BUILD_DIR/config.log"
+    if [ -f "$cfglog" ]; then
+      log "$PKG_NAME: trích lỗi cuối trong config.log:"
+      tail -n 80 "$cfglog" >&2
+    fi
+    die "$PKG_NAME: configure thất bại (xem config.log ở trên; chạy lại với --keep để giữ file)"
+  fi
 }
 
 step_make() {

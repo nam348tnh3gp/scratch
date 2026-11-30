@@ -41,7 +41,9 @@ setup_arch() {
   # rpath cứng về prefix -> không cần LD_LIBRARY_PATH hay patchelf; page 16 KB cho Android mới.
   LDFLAGS="-L$DEPROOT/lib"
   if [ "$ARCH" != host ]; then
-    LDFLAGS="$LDFLAGS -Wl,-rpath=$SCRATCH_PREFIX/lib -Wl,--enable-new-dtags -Wl,-z,max-page-size=16384"
+    # Android NDK lld không cần --enable-new-dtags (GNU ld option).
+    # Giữ RUNPATH để tìm thư viện trong prefix và căn trang 16 KB.
+    LDFLAGS="$LDFLAGS -Wl,-rpath=$SCRATCH_PREFIX/lib -Wl,-z,max-page-size=16384"
   fi
   PKG_CONFIG_LIBDIR="$DEPROOT/lib/pkgconfig:$DEPROOT/share/pkgconfig"
   PKG_CONFIG_SYSROOT_DIR="$DEPS_DIR/$ARCH"
