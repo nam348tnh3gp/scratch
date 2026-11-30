@@ -1,0 +1,51 @@
+name: Publish spm repo (GitHub Pages)
+
+# Pages chỉ giữ index + trang chuyển hướng; file .deb nằm ở GitHub Release "packages".
+# Bật một lần: Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/configure-pages@v5
+        id: pages
+
+      - name: Tải toàn bộ .deb từ release "packages"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p debs
+          gh release download packages --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir debs
+          ls -lh debs
+
+      - name: Tạo index và trang chuyển hướng
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/packages"
+          python3 -I scripts/make-spm-index.py debs site "$BASE" "${{ steps.pages.outputs.base_url }}"
+          for a in site/*/index; do echo "== $a"; cat "$a"; done
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
