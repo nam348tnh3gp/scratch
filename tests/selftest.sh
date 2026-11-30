@@ -28,7 +28,7 @@ printf 'all: hello\nhello: hello.o\n\t$(CC) $(LDFLAGS) -o $@ $^ -lgreet\ninstall
 for p in libgreet hello; do tar -czf "$T/tarballs/$p-1.0.tar.gz" -C "$T/src" "$p-1.0"; done
 
 export TEST_TARBALLS="$T/tarballs" SCRATCH_PKGS_DIR="$HERE/packages" SCRATCH_CACHE_DIR="$T/cache"
-"$ROOT/scripts/scratch-build.sh" -a host -o "$T/out" hello
+bash "$ROOT/scripts/scratch-build.sh" -a host -o "$T/out" hello
 
 fail() { echo "SELFTEST FAIL: $*" >&2; exit 1; }
 deb="$T/out/hello_1.0-2_host.deb"
