@@ -6,7 +6,7 @@ của Termux. Đầu ra là `.deb` (đóng bằng `scripts/make-deb.sh`) để `
 
 ## Cách dùng
     export ANDROID_NDK_HOME=/path/to/android-ndk-r26d
-    scripts/scratch-build.sh --update-sums bash     # lần đầu: ghi sha256 patch upstream -> packages/bash/SHA256SUMS
+    scripts/scratch-build.sh --update-sums <gói>     # chỉ khi gói chưa có SHA256SUMS (bash đã có sẵn)
     scripts/scratch-build.sh -a aarch64 bash        # ra output/ncurses_*.deb, output/bash_*.deb
     scripts/scratch-build.sh -a all bash            # 4 ABI
     tests/selftest.sh                               # kiểm tra pipeline bằng gcc, không cần NDK/mạng

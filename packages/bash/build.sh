@@ -1,36 +1,43 @@
-# bash cho prefix com.tgfn.scratch — công thức viết lại, không lấy từ termux-packages.
-# TRẠNG THÁI: bản nháp; pipeline đã selftest nhưng công thức này CHƯA build thử với nguồn thật
-# (môi trường soạn không có mạng/NDK). Các sed_checked sẽ báo ngay nếu mẫu không khớp nguồn.
+# bash cho prefix com.tgfn.scratch — viết lại theo công thức Termux (5.3.20), không gọi gì của Termux.
+# TRẠNG THÁI: pipeline đã selftest; công thức này CHƯA build thử với nguồn thật (không có mạng/NDK lúc soạn).
+# Các sed_checked sẽ báo ngay nếu mẫu không khớp config-top.h của 5.3.
 PKG_HOMEPAGE=https://www.gnu.org/software/bash/
 PKG_DESCRIPTION="GNU Bourne-Again SHell"
-PKG_LICENSE="GPL-3.0-or-later"
-_MAIN=5.2
-_PATCHLEVEL=37
+PKG_LICENSE="GPL-3.0"
+_MAIN=5.3
+_PATCHLEVEL=20
 PKG_VERSION="$_MAIN.$_PATCHLEVEL"
 PKG_REVISION=0
-PKG_SRCURL=mirror://gnu/bash/bash-$_MAIN.tar.gz
-PKG_SHA256=a139c166df7ff4471c5e0733051642ee5556c1cc8a4a78f145583c5c81ab32fb   # đối chiếu lại với .sig của GNU
+PKG_SRCURL="https://mirrors.kernel.org/gnu/bash/bash-$_MAIN.tar.gz"
+PKG_SHA256=0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
 PKG_DEPENDS="ncurses"
+PKG_BUILD_IN_SRC=1
 
-# Dùng readline đi kèm bash (bớt một gói). Cache-var cho cross-compile: giá trị lấy từ kinh nghiệm
-# cross-build bash (OpenEmbedded/Termux), cần kiểm chứng khi build thật.
+# Dùng readline đi kèm bash (chưa có gói readline riêng). Cache-var giống Termux:
+#  - dev_fd=whacky: dùng /proc/self/fd, để process substitution <(...) chạy được
+#  - getcwd_malloc=yes: tránh getcwd giả của bash, hỏng khi cha của thư mục không truy cập được (/data)
 PKG_CONFIGURE_ARGS=(
-  --enable-multibyte --without-bash-malloc --with-curses --disable-rpath
-  bash_cv_getcwd_malloc=yes bash_cv_job_control_missing=present
-  bash_cv_sys_named_pipes=present bash_cv_func_sigsetjmp=present
-  bash_cv_unusable_rtsigs=no bash_cv_func_ctype_nonascii=no
-  bash_cv_must_reinstall_sighandlers=no bash_cv_wcontinued_broken=no
-  bash_cv_dev_fd=whacky bash_cv_dev_stdin=absent
+  --enable-multibyte --without-bash-malloc --enable-progcomp --with-curses
+  bash_cv_job_control_missing=present
+  bash_cv_sys_siglist=yes
+  bash_cv_func_sigsetjmp=present
+  bash_cv_unusable_rtsigs=no
+  ac_cv_func_mbsnrtowcs=no
+  bash_cv_dev_fd=whacky
+  bash_cv_getcwd_malloc=yes
 )
 
-# Patch upstream bash52-001..037: sha256 nằm trong packages/bash/SHA256SUMS.
-# Lần đầu: scripts/scratch-build.sh --update-sums bash  (rồi tự đối chiếu với chữ ký GNU và commit file).
+# Bash định nghĩa lại từ khoá bool, hỏng với GCC 15: dùng clang cho công cụ chạy trên máy build.
+CC_FOR_BUILD="$(command -v clang || command -v gcc)"
+export CC_FOR_BUILD
+
+# Patch upstream bash53-001..020; sha256 lấy từ công thức Termux, nằm trong packages/bash/SHA256SUMS.
 pkg_fetch_extra() {
   _PATCH_FILES=()
   local i n
   for ((i = 1; i <= _PATCHLEVEL; i++)); do
     n=$(printf 'bash%s-%03d' "${_MAIN//./}" "$i")
-    fetch_verified "mirror://gnu/bash/bash-$_MAIN-patches/$n" "$n"
+    fetch_verified "https://mirrors.kernel.org/gnu/bash/bash-$_MAIN-patches/$n" "$n"
     _PATCH_FILES+=("$FETCHED")
   done
 }
@@ -39,7 +46,7 @@ pkg_patch() {
   local p
   for p in "${_PATCH_FILES[@]}"; do patch -p0 --batch -s < "$p" || die "patch upstream lỗi: $p"; done
 
-  # Android không có /etc, /tmp, /usr, /bin: chuyển mọi đường dẫn cứng vào prefix của app.
+  # Android không có /etc, /tmp, /usr, /bin: chuyển đường dẫn cứng vào prefix của app.
   sed_checked config-top.h \
     -e "s|^/\* *#define SYS_BASHRC \"/etc/bash.bashrc\" *\*/|#define SYS_BASHRC \"$SCRATCH_PREFIX/etc/bash.bashrc\"|"
   sed_checked config-top.h \
