@@ -3,6 +3,7 @@ package com.tgfn.scratch
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.system.Os
 import android.text.Editable
 import android.text.Spanned
 import android.text.TextWatcher
@@ -129,6 +130,27 @@ class MainActivity : AppCompatActivity() {
 
     private val nativeBusyboxPath: String
         get() = "$nativeLibDir/libbusybox.so"
+
+    /**
+     * BusyBox chọn applet theo tên được gọi (argv[0]); tên "libbusybox.so" không phải applet nên báo
+     * "applet not found". Symlink tên "busybox-native" (bắt đầu bằng "busybox") trỏ tới file native
+     * giúp `bb --list`, `bb ls`... chạy đúng.
+     */
+    private val busyboxLinkPath: String
+        get() = "$hardPrefix/bin/busybox-native"
+
+    private fun ensureBusyboxLink() {
+        try {
+            val link = File(busyboxLinkPath)
+            link.parentFile?.mkdirs()
+            val target = File(nativeBusyboxPath)
+            if (!target.exists()) return
+            if (link.canonicalPath == target.canonicalPath) return
+            link.delete()
+            Os.symlink(nativeBusyboxPath, busyboxLinkPath)
+        } catch (_: Exception) {
+        }
+    }
 
     private val ptyHelperPath: String
         get() = "$nativeLibDir/libptyexec.so"
@@ -1187,6 +1209,7 @@ esac
     private fun startShell(s: Session) {
         Thread({
             try {
+                ensureBusyboxLink()
                 val usePty = File(ptyHelperPath).canExecute()
                 val cmd = ArrayList<String>()
                 if (usePty) {
@@ -1209,7 +1232,7 @@ esac
                 env["HOME"] = hardHome
                 env["TMPDIR"] = "$hardPrefix/tmp"
                 env["NATIVE_LIB"] = nativeLibDir
-                env["BUSYBOX_BIN"] = nativeBusyboxPath
+                env["BUSYBOX_BIN"] = busyboxLinkPath
                 env["PATH"] = "$hardPrefix/bin:$hardPrefix/sbin:/system/bin:/system/xbin"
                 env["LD_LIBRARY_PATH"] = "$nativeLibDir:$hardPrefix/lib"
                 env["TERM"] = "xterm-256color"
@@ -1233,8 +1256,8 @@ esac
                     bw.write(
                         """
                         bb() {
-                          if [ -x "$nativeBusyboxPath" ]; then
-                            "$nativeBusyboxPath" "${'$'}@"
+                          if [ -x "$busyboxLinkPath" ]; then
+                            "$busyboxLinkPath" "${'$'}@"
                           else
                             sh "$hardPrefix/bin/busybox" "${'$'}@"
                           fi
