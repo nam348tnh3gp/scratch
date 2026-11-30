@@ -31,6 +31,10 @@ PKG_CONFIGURE_ARGS=(
 CC_FOR_BUILD="$(command -v clang || command -v gcc)"
 export CC_FOR_BUILD
 
+# API 24 thiếu getgrent/setgrent/endgrent (bashline.c dùng): chèn stub qua -include (PKG_DIR đã đặt khi nạp công thức).
+CPPFLAGS="$CPPFLAGS -include $PKG_DIR/compat-grp.h"
+export CPPFLAGS
+
 # Patch upstream bash53-001..020; sha256 lấy từ công thức Termux, nằm trong packages/bash/SHA256SUMS.
 pkg_fetch_extra() {
   _PATCH_FILES=()
