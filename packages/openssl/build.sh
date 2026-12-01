@@ -20,10 +20,15 @@ pkg_configure() {
     host) plat=linux-generic64 ;;
     *) die "openssl: kiến trúc không hỗ trợ: $ARCH" ;;
   esac
+  # x86_64: asm SM3/SM4 của OpenSSL 3.6 dùng lệnh AVX mới (vsm3rnds2, vsm4key4...) mà assembler của NDK r26d chưa biết
+  # -> "invalid instruction mnemonic". Tắt hai thuật toán TQ này cho x86_64 (curl/wget/nano không dùng).
+  local extra=()
+  [ "$ARCH" != x86_64 ] || extra=(no-sm3 no-sm4)
+
   # Configure đọc CC/AR/RANLIB/CFLAGS/LDFLAGS từ môi trường (đã đặt bởi setup_arch).
   CFLAGS="$CFLAGS -DNO_SYSLOG" ./Configure "$plat" \
     --prefix="$SCRATCH_PREFIX" --openssldir="$SCRATCH_PREFIX/etc/tls" \
-    shared no-comp no-ssl no-hw no-srp no-tests enable-tls1_3 \
+    shared no-comp no-ssl no-hw no-srp no-tests enable-tls1_3 "${extra[@]}" \
     || die "openssl: Configure thất bại"
 }
 
