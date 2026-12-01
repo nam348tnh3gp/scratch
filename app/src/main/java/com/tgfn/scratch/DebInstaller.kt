@@ -20,10 +20,16 @@ class DebInstaller(
     private val appPrefixInDeb: String,
     private val symlink: (target: String, link: String) -> Unit = { t, l -> Os.symlink(t, l) },
 ) {
-    /** Trả về danh sách file/symlink đã cài, tính từ prefix (ví dụ "bin/bash"). */
-    fun install(deb: InputStream): List<String> {
+    /**
+     * Trả về danh sách file/symlink đã cài, tính từ prefix (ví dụ "bin/bash").
+     * [onProgress] nhận phần trăm 0..100 của gói này (gọi khi số phần trăm đổi, từ luồng đang gọi [install]).
+     */
+    fun install(deb: InputStream, onProgress: ((percent: Int) -> Unit)? = null): List<String> {
+        onProgress?.invoke(0)
         val data = readDataMember(DataInputStream(deb.buffered()))
-        return extractTar(data)
+        val files = extractTar(data, onProgress)
+        onProgress?.invoke(100)
+        return files
     }
 
     private fun readDataMember(input: DataInputStream): ByteArray {
@@ -85,15 +91,20 @@ class DebInstaller(
         return n
     }
 
-    private fun extractTar(tar: ByteArray): List<String> {
+    private fun extractTar(tar: ByteArray, onProgress: ((percent: Int) -> Unit)? = null): List<String> {
         val installed = ArrayList<String>()
         var pos = 0
+        var lastPercent = -1
         var longName: String? = null
         var longLink: String? = null
         var paxPath: String? = null
         var paxLink: String? = null
         val canonicalPrefix = prefix.canonicalFile
         while (pos + 512 <= tar.size) {
+            if (onProgress != null && tar.isNotEmpty()) {
+                val percent = (pos.toLong() * 100 / tar.size).toInt().coerceIn(0, 99)
+                if (percent != lastPercent) { lastPercent = percent; onProgress(percent) }
+            }
             if (tar.copyOfRange(pos, pos + 512).all { it == 0.toByte() }) break
             val hdr = tar.copyOfRange(pos, pos + 512)
             val size = octal(hdr, 124, 12)

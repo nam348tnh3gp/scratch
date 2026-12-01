@@ -34,7 +34,7 @@ còn sót trong ELF (đây là lỗi hay gặp nhất khi không có patch của
 - Không tự có repo prebuilt: mọi phụ thuộc build từ source qua chính công thức của repo này.
 
 ## Nguồn gốc patch (NOTICE)
-Các patch đường dẫn trong `packages/bash`, `packages/readline`, `packages/ncurses`, file `etc-profile`, `etc-bash.bashrc`, `inputrc`
+Các patch đường dẫn trong `packages/bash`, `packages/readline`, `packages/ncurses`, các patch Android trong `packages/git`, file `etc-profile`, `etc-bash.bashrc`, `inputrc`
 và danh sách sha256 patch upstream được lấy từ termux-packages (giấy phép áp dụng cho patch của gói tương ứng,
 xem LICENSE.md của termux-packages), chỉ đổi `@TERMUX_PREFIX@` thành `@SCRATCH_PREFIX@` và bỏ phần riêng của Termux
 (command-not-found, libandroid-support). Termux còn vá thẳng sysroot NDK (`ndk-patches/*/grp.h.patch`, `pwd.h.patch`...);
@@ -58,3 +58,21 @@ Các patch sysroot khác của Termux (paths.h, stdio.h, unistd.h...) CHƯA đư
 - Công thức mới (chưa build thử, cần chạy Build packages để biết kết quả): `ca-certificates` (cert.pem), `openssl` (3.6.5, no-comp),
   `curl` (8.23.0, không HTTP/2-3), `wget` (1.25.0, cần `lzip`), `nano` (9.3, không libmagic). Phụ thuộc: curl/wget -> openssl -> ca-certificates;
   nano -> ncurses. zlib dùng bản trong sysroot NDK. `PKG_SKIP_EXTRACT=1` cho nguồn không phải tarball (cacert.pem).
+
+## git
+- Công thức `packages/git` (2.56.1, sha256 lấy từ Termux). Phụ thuộc: `curl` (kèm libcurl), `libexpat`, `openssl`, `ca-certificates`; zlib dùng bản trong NDK.
+  Patch Android (nsec, fdsan, chmod .git/config, pthread cancel, daemon syslog, tmpdir, sync_file_range) mang từ Termux, `@TERMUX_PREFIX@` -> `@SCRATCH_PREFIX@`.
+- Gọn hơn Termux: `NO_PERL NO_PYTHON NO_TCLTK NO_ICONV NO_GETTEXT`, không pcre2, không man page, không git-gui/gitk/git-svn/send-email.
+  `git add -p`, `git pull`, `git clone https://...` vẫn chạy (đã có git-remote-https).
+- Máy build cần `$SCRATCH_PREFIX/bin/sh` thật (git chạy script sinh mã bằng `$SHELL_PATH` lúc build, giống Termux). Công thức tự tạo symlink tới
+  `/bin/sh` (có `sudo -n` dự phòng, CI ubuntu-latest có sẵn). `curl-config` được chạy bằng `sh` vì shebang của nó đã trỏ vào prefix trên điện thoại.
+- Rust: Git 2.5x còn tuỳ chọn, công thức không bật. Nếu Makefile 2.56.1 báo thiếu `cargo`, cần thêm target Android cho rustup hoặc ghim `WITH_RUST=`.
+- Chưa build thử. Chạy workflow **Build packages** với `packages = git`, rồi trên điện thoại: `spm update && spm install git`.
+
+## Thanh tiến trình
+- **Cài gói kèm APK (lần chạy đầu hoặc APK mới)**: `MainActivity` chạy `prepareEnvironment` ở luồng nền và hiện màn hình có `ProgressBar` + dòng
+  "Đang cài <gói> <phiên bản> (i/n)" + phần trăm; xong mới dựng terminal. `DebInstaller.install(deb, onProgress)` báo phần trăm theo vị trí trong tar.
+  Nếu không có gói nào cần cài thì không hiện màn hình này (vào thẳng terminal như trước). `configChanges` đã khai báo nên xoay màn hình không chạy lại.
+- **`spm install/upgrade` trong terminal**: khi stderr là terminal, `spm` vẽ thanh `[#####.....] 55% gói: giai đoạn` (kiểm tra -> giải nén -> cài file)
+  và để wget/curl tự hiện thanh tải. Khi chạy qua pipe/CI, đầu ra giữ nguyên như cũ. Thanh tải thật phụ thuộc busybox/wget có `FEATURE_WGET_STATUSBAR`.
+

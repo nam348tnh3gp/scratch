@@ -54,7 +54,21 @@ BB="${BUSYBOX_BIN:-}"
 [ -n "$BB" ] && [ -x "$BB" ] || BB=$(command -v busybox 2>/dev/null || command -v busybox-native 2>/dev/null || true)
 
 # Tải URL về file; thử busybox wget, wget rồi curl. Chỉ coi là thành công khi file không rỗng.
+# Khi stderr là terminal, các công cụ tự vẽ thanh tiến trình (busybox wget / wget / curl --progress-bar).
 http_get() {
+  if [ -t 2 ]; then
+    if [ -n "$BB" ] && "$BB" wget -T 30 -O "$2" "$1" && [ -s "$2" ]; then
+      return 0
+    fi
+    if command -v wget >/dev/null 2>&1 && wget -T 30 -O "$2" "$1" && [ -s "$2" ]; then
+      return 0
+    fi
+    if command -v curl >/dev/null 2>&1 && curl -fL --progress-bar --max-time 600 -o "$2" "$1" && [ -s "$2" ]; then
+      return 0
+    fi
+    rm -f "$2"
+    return 1
+  fi
   if [ -n "$BB" ] && "$BB" wget -q -T 30 -O "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
     return 0
   fi
@@ -67,6 +81,19 @@ http_get() {
   rm -f "$2"
   return 1
 }
+
+# Thanh tiến trình theo giai đoạn của một gói: bar <phần trăm> <nhãn>. Chỉ vẽ khi stderr là terminal
+# (khi chạy qua pipe/CI vẫn chỉ có các dòng "Tải/Đã cài" như cũ).
+bar() {
+  [ -t 2 ] || return 0
+  b_w=20; b_f=$(( $1 * b_w / 100 )); b_i=0; b_s=""
+  while [ "$b_i" -lt "$b_w" ]; do
+    if [ "$b_i" -lt "$b_f" ]; then b_s="$b_s#"; else b_s="$b_s."; fi
+    b_i=$((b_i + 1))
+  done
+  printf '\r[%s] %3d%% %s\033[K' "$b_s" "$1" "$2" >&2
+}
+bar_end() { if [ -t 2 ]; then printf '\n' >&2; fi; }
 
 # fetch <tên-tương-đối-hoặc-URL-tuyệt-đối> <file-đích>
 # URL tuyệt đối (cột 3 của index trên GitHub Pages) được tải thẳng; tên tương đối được thử lần lượt trên từng repo.
@@ -167,7 +194,7 @@ extract_deb_data() {
 
 install_one() {
   # local: hàm gọi đệ quy cho phụ thuộc và được upgrade_all gọi, biến dùng chung sẽ bị ghi đè
-  local name e ver file sum deps cur d fname st stage_root tmp f
+  local name e ver file sum deps cur d fname st stage_root tmp f n_total n_done
   name="$1"
   e=$(entry "$name")
   [ -n "$e" ] || die "không tìm thấy gói: $name"
@@ -182,10 +209,12 @@ install_one() {
   fname=$(basename "${file%%\?*}")
   echo "Tải $name $ver ($file) ..."
   fetch "$file" "$CACHE/$fname" || die "tải thất bại: $file (kiểm tra mạng, repo trong $CONF, và wget có hỗ trợ HTTPS)"
+  bar 40 "$name: kiểm tra"
   if [ -n "$sum" ]; then
     echo "$sum  $CACHE/$fname" | sha256sum -c - >/dev/null 2>&1 \
-      || { rm -f "$CACHE/$fname"; die "sai checksum: $fname"; }
+      || { bar_end; rm -f "$CACHE/$fname"; die "sai checksum: $fname"; }
   fi
+  bar 55 "$name: giải nén"
 
   st="$CACHE/stage.$$"
   rm -rf "$st"; mkdir -p "$st"
@@ -203,12 +232,19 @@ install_one() {
 
   tmp="$DB/new.list"
   (cd "$stage_root" && find . -type f -o -type l | sed 's|^\./||' | sort) > "$tmp"
+  bar 70 "$name: cài file"
 
+  n_total=$(wc -l < "$tmp"); n_done=0
   while read -r f; do
     [ -n "$f" ] || continue
     mkdir -p "$APP_PREFIX/$(dirname "$f")"
     rm -rf "$APP_PREFIX/$f"
     mv -f "$stage_root/$f" "$APP_PREFIX/$f"
+    n_done=$((n_done + 1))
+    # cập nhật thanh mỗi ~20 file để không làm chậm việc cài
+    if [ $((n_done % 20)) -eq 0 ] && [ "$n_total" -gt 0 ]; then
+      bar $((70 + n_done * 29 / n_total)) "$name: cài file $n_done/$n_total"
+    fi
   done < "$tmp"
 
   rm -rf "$st"
@@ -223,6 +259,7 @@ install_one() {
 
   mv "$DB/installed/$name.new" "$DB/installed/$name"
   rm -f "$tmp"
+  bar 100 "$name: xong"; bar_end
   echo "Đã cài $name $ver vào $APP_PREFIX"
 }
 

@@ -3,6 +3,7 @@ package com.tgfn.scratch
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -48,6 +51,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabScroll: HorizontalScrollView
     private lateinit var ctrlBtn: Button
     private lateinit var altBtn: Button
+
+    // Màn hình cài đặt lần đầu (thanh tiến trình); null khi không hiển thị.
+    private var setupBar: ProgressBar? = null
+    private var setupStatus: TextView? = null
+    private var setupPercent: TextView? = null
 
     // CTRL/ALT giống Termux: chạm = dùng cho một phím kế tiếp; nhấn giữ = khoá.
     private var ctrlActive = false
@@ -95,35 +103,123 @@ class MainActivity : AppCompatActivity() {
         return if (bash.isFile && bash.canExecute()) bash.path else "/system/bin/sh"
     }
 
+    /** Danh sách .deb kèm APK cho [abi], đã sắp xếp (rỗng nếu APK không kèm gói nào). */
+    private fun bundledDebs(abi: String): List<String> =
+        try {
+            (assets.list("$abi/boot") ?: emptyArray()).filter { it.endsWith(".deb") }.sorted()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    /** Có gói kèm APK cần cài (lần chạy đầu hoặc APK mới hơn)? Dùng để quyết định có hiện thanh tiến trình không. */
+    private fun needsBundledInstall(abi: String): Boolean {
+        val debs = bundledDebs(abi)
+        if (debs.isEmpty()) return false
+        val marker = File("$hardPrefix/var/lib/spm/.bundled")
+        return !(marker.exists() && marker.readText() == debs.joinToString("\n") && File("$hardPrefix/bin/bash").exists())
+    }
+
     /**
      * Cài các gói .deb kèm trong APK (thư mục assets/<abi>/boot, file .deb: bash, readline, ncurses) vào prefix ở lần chạy đầu
      * hoặc khi APK mang bản mới hơn. Ghi vào cơ sở dữ liệu spm nên `spm list/upgrade/remove` thấy các gói này.
+     * [report] nhận (phần trăm tổng 0..100, dòng trạng thái) để cập nhật thanh tiến trình; gọi từ luồng đang chạy hàm này.
      * Lỗi ở bước này không làm app dừng: shell tự quay về mksh.
      */
-    private fun installBundledPackages(abi: String) {
+    private fun installBundledPackages(abi: String, report: ((Int, String) -> Unit)? = null) {
         try {
-            val debs = (assets.list("$abi/boot") ?: emptyArray()).filter { it.endsWith(".deb") }.sorted()
+            val debs = bundledDebs(abi)
             if (debs.isEmpty()) return
+            if (!needsBundledInstall(abi)) return
             val dbDir = File("$hardPrefix/var/lib/spm")
             val marker = File(dbDir, ".bundled")
             val signature = debs.joinToString("\n")
-            if (marker.exists() && marker.readText() == signature && File("$hardPrefix/bin/bash").exists()) return
             File(dbDir, "installed").mkdirs()
 
             val installer = DebInstaller(File(hardPrefix), "data/data/$appPkg/files/usr")
-            for (deb in debs) {
+            val total = debs.size
+            for ((index, deb) in debs.withIndex()) {
                 // tên file: <gói>_<phiên bản>_<arch>.deb
                 val parts = deb.removeSuffix(".deb").split('_')
                 if (parts.size < 3) continue
                 val name = parts[0]
                 val version = parts[1]
-                val files = assets.open("$abi/boot/$deb").use { installer.install(it) }
+                val label = "Đang cài $name $version (${index + 1}/$total)"
+                report?.invoke(index * 100 / total, label)
+                val files = assets.open("$abi/boot/$deb").use { input ->
+                    installer.install(input) { pct ->
+                        report?.invoke((index * 100 + pct) / total, label)
+                    }
+                }
                 File(dbDir, "installed/$name").writeText(version + "\n" + files.joinToString("\n") + "\n")
             }
             marker.writeText(signature)
+            report?.invoke(100, "Hoàn tất")
         } catch (e: Exception) {
             android.util.Log.e("scratch", "cài gói kèm APK thất bại", e)
         }
+    }
+
+    /** Màn hình chờ có thanh tiến trình, hiện trong lúc cài gói kèm APK ở luồng nền. */
+    private fun showSetupScreen() {
+        val title = TextView(this).apply {
+            text = "tgfn scratch"
+            textSize = 22f
+            setTextColor(0xFFE6EDF3.toInt())
+            gravity = Gravity.CENTER
+        }
+        val status = TextView(this).apply {
+            text = "Đang chuẩn bị môi trường…"
+            textSize = 14f
+            setTextColor(0xFF8B949E.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dpToPx(20), 0, dpToPx(10))
+        }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(0xFF3FB950.toInt())
+            progressBackgroundTintList = ColorStateList.valueOf(0xFF21262D.toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpToPx(8))
+        }
+        val percent = TextView(this).apply {
+            text = "0%"
+            textSize = 12f
+            setTextColor(0xFF8B949E.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dpToPx(8), 0, 0)
+        }
+        setupStatus = status
+        setupBar = bar
+        setupPercent = percent
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xFF000000.toInt())
+            setPadding(dpToPx(32), dpToPx(32), dpToPx(32), dpToPx(32))
+            addView(title)
+            addView(status)
+            addView(bar)
+            addView(percent)
+        }
+        setContentView(box)
+    }
+
+    /** Gọi trên luồng UI. */
+    private fun updateSetupScreen(percent: Int, message: String) {
+        val p = percent.coerceIn(0, 100)
+        setupBar?.progress = p
+        setupPercent?.text = "$p%"
+        setupStatus?.text = message
+    }
+
+    /** Dựng thư mục/spm, cài gói kèm APK, tạo công cụ shell. Chạy được ở luồng nền (không đụng tới UI). */
+    private fun prepareEnvironment(abi: String, report: ((Int, String) -> Unit)? = null) {
+        report?.invoke(0, "Chuẩn bị thư mục và spm…")
+        bootstrapRootfsAndSpm(abi)
+        installBundledPackages(abi, report)
+        ensureBusyboxLink()
+        ensureShellRc()
     }
 
     /** File khởi tạo cho mksh tương tác (qua biến ENV): prompt, hàm bb/spm, màu cho ls. */
@@ -441,11 +537,31 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         abi = resolveSupportedAbi()
-        bootstrapRootfsAndSpm(abi)
-        installBundledPackages(abi)
-        ensureBusyboxLink()
-        ensureShellRc()
+        if (needsBundledInstall(abi)) {
+            // Lần chạy đầu / APK mới: cài gói kèm APK ở luồng nền và hiện thanh tiến trình
+            // (trước đây việc này chạy ngay trên luồng UI nên màn hình đứng im).
+            showSetupScreen()
+            Thread({
+                try {
+                    prepareEnvironment(abi) { pct, msg -> runOnUiThread { updateSetupScreen(pct, msg) } }
+                } catch (e: Exception) {
+                    Log.e("scratch", "chuẩn bị môi trường thất bại", e)
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        setupBar = null; setupStatus = null; setupPercent = null
+                        buildMainUi()
+                    }
+                }
+            }, "scratch-setup").start()
+        } else {
+            prepareEnvironment(abi)
+            buildMainUi()
+        }
+    }
 
+    /** Dựng giao diện terminal chính và mở phiên đầu tiên (chạy trên luồng UI, sau khi môi trường sẵn sàng). */
+    private fun buildMainUi() {
         // ---- Vùng terminal ----
         terminalView = TerminalView(this, null).apply {
             setTerminalViewClient(viewClient)
