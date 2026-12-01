@@ -120,6 +120,8 @@ data_tar_extract() {
 
 # Giải nén phần data của .deb $1 vào thư mục $2: dpkg-deb, rồi "ar x", rồi đọc header ar bằng shell (tail/head).
 extract_deb_data() {
+  # local: ash dùng phạm vi động, nếu không khai báo thì ghi đè biến cùng tên của install_one (vd. name)
+  local deb dest w t off total hdr member size data_off
   deb="$1"
   dest="$2"
   mkdir -p "$dest"
@@ -145,14 +147,14 @@ extract_deb_data() {
   total=$(wc -c < "$deb")
   while [ "$off" -lt "$total" ]; do
     hdr=$(dd if="$deb" bs=1 skip="$off" count=60 2>/dev/null)
-    name=$(echo "$hdr" | cut -c1-16 | tr -d ' ' | sed 's|/$||')
+    member=$(echo "$hdr" | cut -c1-16 | tr -d ' ' | sed 's|/$||')
     size=$(echo "$hdr" | cut -c49-58 | tr -d ' ')
     [ -n "$size" ] || break
     data_off=$((off + 60))
-    case "$name" in
+    case "$member" in
       data.tar*)
-        tail -c +$((data_off + 1)) "$deb" | head -c "$size" > "$w/$name"
-        data_tar_extract "$w/$name" "$dest" || { rm -rf "$w"; die "giải nén thất bại: $deb"; }
+        tail -c +$((data_off + 1)) "$deb" | head -c "$size" > "$w/$member"
+        data_tar_extract "$w/$member" "$dest" || { rm -rf "$w"; die "giải nén thất bại: $deb"; }
         rm -rf "$w"
         return 0
         ;;
