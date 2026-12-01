@@ -1,6 +1,6 @@
 # git 2.56.1 (HTTPS qua libcurl+OpenSSL). Công thức + patch Android lấy từ Termux, đổi sang prefix scratch.
 # Gọn hơn Termux: không perl/python/tcl-tk (git-svn, gitk, git-gui, send-email), không libiconv/pcre2/gettext/man.
-# Chưa build thử: cần chạy workflow "Build packages" (gói: git) để biết kết quả.
+# Rust: cross-compile bằng cargo cho target Android (xem phía dưới).
 PKG_HOMEPAGE=https://git-scm.com/
 PKG_DESCRIPTION="Hệ thống quản lý phiên bản phân tán"
 PKG_LICENSE="GPL-2.0"
@@ -11,6 +11,10 @@ PKG_SHA256=f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
 # libcurl nằm trong gói curl; zlib dùng bản trong sysroot NDK.
 PKG_DEPENDS="curl, libexpat, openssl, ca-certificates"
 PKG_BUILD_IN_SRC=1
+
+# Git 2.56 dựng libgitcore.a bằng cargo (không tắt được như "tuỳ chọn"): phải cross-compile Rust cho đúng target Android,
+# giống Termux (CARGO_BUILD_TARGET + rust-cross-compilation-fixes.patch thêm --target vào CARGO_ARGS).
+if [ -n "${RUST_TARGET:-}" ]; then export CARGO_BUILD_TARGET="$RUST_TARGET"; fi
 
 PKG_CONFIGURE_ARGS=(
   ac_cv_fread_reads_directories=yes ac_cv_header_libintl_h=no
@@ -41,7 +45,12 @@ pkg_pre_configure() {
   fi
   [ -f "$DEPROOT/bin/curl-config" ] \
     || die "git: thiếu $DEPROOT/bin/curl-config (gói curl phải cài curl-config)"
-  # Git 2.5x: Rust còn là tuỳ chọn. Không bật (WITH_RUST) để khỏi cần cargo/target Android.
+  # Rust: cần cargo + rustup trên máy build (runner GitHub có sẵn), thêm target Android cho rustc.
+  if [ -n "${RUST_TARGET:-}" ]; then
+    command -v cargo >/dev/null 2>&1 || die "git: cần cargo trên máy build (cài rustup: https://rustup.rs)"
+    command -v rustup >/dev/null 2>&1 || die "git: cần rustup để thêm target $RUST_TARGET"
+    rustup target add "$RUST_TARGET" || die "git: rustup target add $RUST_TARGET thất bại"
+  fi
 }
 
 pkg_make() {

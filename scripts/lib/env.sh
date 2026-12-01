@@ -47,6 +47,22 @@ setup_arch() {
   fi
   PKG_CONFIG_LIBDIR="$DEPROOT/lib/pkgconfig:$DEPROOT/share/pkgconfig"
   PKG_CONFIG_SYSROOT_DIR="$DEPS_DIR/$ARCH"
-  export ARCH HOST_TRIPLE CLANG_TRIPLE DEPROOT CC CXX AR RANLIB NM STRIP OBJCOPY OBJDUMP READELF LD \
+
+  # Rust (git >= 2.5x dựng libgitcore.a bằng cargo): tên target của rustc, linker/cc/ar là toolchain NDK.
+  # Không export CARGO_BUILD_TARGET ở đây (chỉ gói dùng Rust mới đặt, xem packages/git/build.sh).
+  case "$ARCH" in
+    aarch64) RUST_TARGET=aarch64-linux-android ;;
+    arm)     RUST_TARGET=armv7-linux-androideabi ;;
+    i686)    RUST_TARGET=i686-linux-android ;;
+    x86_64)  RUST_TARGET=x86_64-linux-android ;;
+    *)       RUST_TARGET= ;;
+  esac
+  if [ -n "$RUST_TARGET" ]; then
+    local _up="${RUST_TARGET//-/_}"
+    _up="${_up^^}"
+    export "CARGO_TARGET_${_up}_LINKER=$CC"
+    export "CC_${RUST_TARGET//-/_}=$CC" "AR_${RUST_TARGET//-/_}=$AR"
+  fi
+  export ARCH HOST_TRIPLE CLANG_TRIPLE RUST_TARGET DEPROOT CC CXX AR RANLIB NM STRIP OBJCOPY OBJDUMP READELF LD \
          CPPFLAGS CFLAGS CXXFLAGS LDFLAGS PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
 }
