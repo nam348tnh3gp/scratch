@@ -28,3 +28,23 @@ Sau khi workflow chạy xong trên main:
 - i686: https://nam348tnh3gp.github.io/scratch/i686/index
 
 Bật một lần: Settings → Pages → Source: **GitHub Actions**.
+
+## Repo mặc định theo ABI
+Khi khởi động, app ghi `$PREFIX/etc/spm/repo` (chỉ khi file chưa có hoặc còn giá trị mặc định cũ `$PREFIX/var/repo`;
+repo do người dùng tự đặt được giữ nguyên):
+
+| ABI Android | spm repo |
+|---|---|
+| arm64-v8a | https://nam348tnh3gp.github.io/scratch/aarch64 |
+| armeabi-v7a | https://nam348tnh3gp.github.io/scratch/arm |
+| x86_64 | https://nam348tnh3gp.github.io/scratch/x86_64 |
+| x86 | https://nam348tnh3gp.github.io/scratch/i686 |
+
+`spm update` tải `<repo>/index`. Muốn đổi tay: `echo https://nam348tnh3gp.github.io/scratch/aarch64 > $PREFIX/etc/spm/repo`.
+
+## spm (một bản gốc: `scripts/spm`)
+`scripts/spm` là nguồn duy nhất; `build-release.yml` chép nó vào `assets/spm` và vào từng ABI, không còn heredoc.
+- `spm update`: thử lần lượt từng repo trong `$PREFIX/etc/spm/repo` (mỗi dòng một repo, `#` là chú thích), cuối cùng là `$PREFIX/var/repo`.
+- `spm install`: cột 3 của index là URL tuyệt đối (Pages -> Release) thì tải thẳng, là tên file thì ghép với từng repo.
+  Hỗ trợ `.deb` (dpkg-deb, hoặc `ar x`, hoặc đọc header ar bằng shell + `tail/head`) và `.tar.gz`. Phụ thuộc được cài trước.
+- Cần `wget` (hoặc `curl`) hỗ trợ HTTPS, và `unxz`/`xz` cho `.deb` nén xz.

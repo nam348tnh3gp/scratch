@@ -1,8 +1,11 @@
 #!/bin/sh
+# spm - trình quản lý gói tối giản của scratch (prefix cứng). Bản gốc duy nhất: scripts/spm.
+# Đọc index và gói .deb (ar: debian-binary, control.tar.*, data.tar.*) hoặc .tar.gz từ repo HTTP(S) hoặc thư mục.
 set -eu
 
 APP_PREFIX="/data/data/com.tgfn.scratch/files/usr"
 CONF="$APP_PREFIX/etc/spm/repo"
+LOCAL_REPO="$APP_PREFIX/var/repo"
 DB="$APP_PREFIX/var/lib/spm"
 CACHE="$APP_PREFIX/var/cache/spm"
 INDEX="$DB/index"
@@ -10,13 +13,50 @@ mkdir -p "$DB/installed" "$CACHE"
 
 die() { echo "spm: $*" >&2; exit 1; }
 
+# Danh sách repo: mỗi dòng của $CONF một repo (bỏ dòng trống và dòng bắt đầu bằng #), cuối cùng luôn là $LOCAL_REPO.
+repo_list() {
+  if [ -s "$CONF" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+      case "$line" in ''|'#'*) continue ;; esac
+      printf '%s\n' "$line"
+    done < "$CONF"
+  fi
+  printf '%s\n' "$LOCAL_REPO"
+}
+
+# Tải URL về file; thử wget rồi curl. Chỉ coi là thành công khi file không rỗng.
+http_get() {
+  if command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+    return 0
+  fi
+  if command -v curl >/dev/null 2>&1 && curl -fsSL --max-time 60 -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+    return 0
+  fi
+  rm -f "$2"
+  return 1
+}
+
+# fetch <tên-tương-đối-hoặc-URL-tuyệt-đối> <file-đích>
+# URL tuyệt đối (cột 3 của index trên GitHub Pages) được tải thẳng; tên tương đối được thử lần lượt trên từng repo.
 fetch() {
-  [ -s "$CONF" ] || die "chưa đặt repo: $CONF"
-  r=$(cat "$CONF")
-  case "$r" in
-    http://*|https://*) wget -q -O "$2" "$r/$1" || { rm -f "$2"; return 1; } ;;
-    *) cp "$r/$1" "$2" ;;
+  case "$1" in
+    http://*|https://*) http_get "$1" "$2"; return ;;
   esac
+  old_ifs=$IFS
+  IFS='
+'
+  for r in $(repo_list); do
+    IFS=$old_ifs
+    case "$r" in
+      http://*|https://*) http_get "${r%/}/$1" "$2" && return 0 ;;
+      *) if [ -f "$r/$1" ] && cp "$r/$1" "$2"; then return 0; fi ;;
+    esac
+    IFS='
+'
+  done
+  IFS=$old_ifs
+  return 1
 }
 
 need_index() { [ -s "$INDEX" ] || die "chưa có index, chạy: spm update"; }
@@ -24,99 +64,77 @@ entry() { grep "^$1|" "$INDEX" | head -n 1 || true; }
 field() { echo "$1" | cut -d'|' -f"$2"; }
 inst_ver() { if [ -f "$DB/installed/$1" ]; then head -n 1 "$DB/installed/$1"; fi; }
 
-# Extract data.tar.* from a .deb archive into target directory $2
+update_index() {
+  fetch index "$INDEX.tmp" || die "không tải được index (kiểm tra mạng, repo trong $CONF, và wget có hỗ trợ HTTPS)"
+  grep -q '|' "$INDEX.tmp" || { rm -f "$INDEX.tmp"; die "index tải về không đúng định dạng"; }
+  mv "$INDEX.tmp" "$INDEX"
+}
+
+xz_cat() {
+  if command -v unxz >/dev/null 2>&1; then unxz -c
+  elif command -v xz >/dev/null 2>&1; then xz -dc
+  else echo "spm: thiếu unxz/xz để giải nén .deb" >&2; return 1
+  fi
+}
+
+# Giải nén một data.tar.* vào thư mục $2
+data_tar_extract() {
+  case "$1" in
+    *.gz)  tar -xzf "$1" -C "$2" ;;
+    *.xz)  xz_cat < "$1" | tar -xf - -C "$2" ;;
+    *.zst) zstd -dc < "$1" | tar -xf - -C "$2" ;;
+    *)     tar -xf "$1" -C "$2" ;;
+  esac
+}
+
+# Giải nén phần data của .deb $1 vào thư mục $2: dpkg-deb, rồi "ar x", rồi đọc header ar bằng shell (tail/head).
 extract_deb_data() {
-  deb_file="$1"
-  dest_dir="$2"
-  mkdir -p "$dest_dir"
-  ed_work="$CACHE/deb_work.$$"
-  rm -rf "$ed_work"
-  mkdir -p "$ed_work"
-
-  # Try dpkg-deb if available, else parse ar archive using dd/tail/tar
+  deb="$1"
+  dest="$2"
+  mkdir -p "$dest"
   if command -v dpkg-deb >/dev/null 2>&1; then
-    dpkg-deb -x "$deb_file" "$dest_dir"
-    rm -rf "$ed_work"
+    dpkg-deb -x "$deb" "$dest"
     return 0
   fi
 
-  # Parse ar archive header ("!<arch>\n" = 8 bytes, each member: 16B name, 12B mtime, 6B uid, 6B gid, 8B mode, 10B size, 2B magic "`\n")
-  python_or_awk_done=0
-  if command -v python3 >/dev/null 2>&1; then
-    python3 - "$deb_file" "$ed_work" << 'PYAR'
-import sys, os
-deb_path, out_dir = sys.argv[1], sys.argv[2]
-with open(deb_path, "rb") as f:
-    magic = f.read(8)
-    if magic != b"!<arch>\n":
-        sys.exit(1)
-    while True:
-        hdr = f.read(60)
-        if len(hdr) < 60:
-            break
-        name = hdr[0:16].decode("ascii", errors="ignore").strip().rstrip("/")
-        size = int(hdr[48:58].decode("ascii").strip() or "0")
-        payload = f.read(size)
-        if size % 2 == 1:
-            f.read(1)
-        if name.startswith("data.tar"):
-            with open(os.path.join(out_dir, name), "wb") as out:
-                out.write(payload)
-PYAR
-    python_or_awk_done=1
-  fi
-
-  if [ "$python_or_awk_done" -eq 0 ]; then
-    # Pure shell/dd ar extractor for standard 60-byte headers
-    off=8
-    total_sz=$(wc -c < "$deb_file")
-    while [ "$off" -lt "$total_sz" ]; do
-      m_name=$(dd if="$deb_file" bs=1 skip="$off" count=16 2>/dev/null | tr -d ' ' | sed 's|/$||')
-      m_sz=$(dd if="$deb_file" bs=1 skip=$((off + 48)) count=10 2>/dev/null | tr -d ' ')
-      [ -z "$m_sz" ] && break
-      data_off=$((off + 60))
-      case "$m_name" in
-        data.tar.gz)
-          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | tar -xzf - -C "$dest_dir"
-          break
-          ;;
-        data.tar.xz)
-          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | unxz | tar -xf - -C "$dest_dir"
-          break
-          ;;
-        data.tar.zst)
-          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | zstd -dc | tar -xf - -C "$dest_dir"
-          break
-          ;;
-        data.tar)
-          dd if="$deb_file" bs=1 skip="$data_off" count="$m_sz" 2>/dev/null | tar -xf - -C "$dest_dir"
-          break
-          ;;
-      esac
-      pad=$((m_sz % 2))
-      off=$((data_off + m_sz + pad))
+  w="$CACHE/deb_work.$$"
+  rm -rf "$w"; mkdir -p "$w"
+  if command -v ar >/dev/null 2>&1 && (cd "$w" && ar x "$deb") 2>/dev/null; then
+    for t in "$w"/data.tar*; do
+      [ -f "$t" ] || continue
+      data_tar_extract "$t" "$dest" || { rm -rf "$w"; die "giải nén thất bại: $deb"; }
+      rm -rf "$w"
+      return 0
     done
-    rm -rf "$ed_work"
-    return 0
   fi
+  rm -rf "$w"; mkdir -p "$w"
 
-  for t in "$ed_work"/data.tar*; do
-    [ -f "$t" ] || continue
-    case "$t" in
-      *.gz)  tar -xzf "$t" -C "$dest_dir" ;;
-      *.xz)  unxz < "$t" | tar -xf - -C "$dest_dir" ;;
-      *.zst) zstd -dc < "$t" | tar -xf - -C "$dest_dir" ;;
-      *)     tar -xf "$t" -C "$dest_dir" ;;
+  [ "$(head -c 8 "$deb")" = '!<arch>' ] || { rm -rf "$w"; die "không phải file .deb: $deb"; }
+  off=8
+  total=$(wc -c < "$deb")
+  while [ "$off" -lt "$total" ]; do
+    hdr=$(dd if="$deb" bs=1 skip="$off" count=60 2>/dev/null)
+    name=$(echo "$hdr" | cut -c1-16 | tr -d ' ' | sed 's|/$||')
+    size=$(echo "$hdr" | cut -c49-58 | tr -d ' ')
+    [ -n "$size" ] || break
+    data_off=$((off + 60))
+    case "$name" in
+      data.tar*)
+        tail -c +$((data_off + 1)) "$deb" | head -c "$size" > "$w/$name"
+        data_tar_extract "$w/$name" "$dest" || { rm -rf "$w"; die "giải nén thất bại: $deb"; }
+        rm -rf "$w"
+        return 0
+        ;;
     esac
-    rm -rf "$ed_work"
-    return 0
+    off=$((data_off + size + size % 2))
   done
-
-  rm -rf "$ed_work"
-  die "không tìm thấy data.tar.* trong gói .deb: $deb_file"
+  rm -rf "$w"
+  die "không tìm thấy data.tar.* trong gói .deb: $deb"
 }
 
 install_one() {
+  # local: hàm gọi đệ quy cho phụ thuộc và được upgrade_all gọi, biến dùng chung sẽ bị ghi đè
+  local name e ver file sum deps cur d fname st stage_root tmp f
   name="$1"
   e=$(entry "$name")
   [ -n "$e" ] || die "không tìm thấy gói: $name"
@@ -128,21 +146,25 @@ install_one() {
     [ -n "$d" ] && install_one "$d"
   done
 
+  fname=$(basename "${file%%\?*}")
   echo "Tải $name $ver ($file) ..."
-  fetch "$file" "$CACHE/$file" || die "tải thất bại: $file"
+  fetch "$file" "$CACHE/$fname" || die "tải thất bại: $file (kiểm tra mạng, repo trong $CONF, và wget có hỗ trợ HTTPS)"
   if [ -n "$sum" ]; then
-    echo "$sum  $CACHE/$file" | sha256sum -c - >/dev/null 2>&1       || { rm -f "$CACHE/$file"; die "sai checksum: $file"; }
+    echo "$sum  $CACHE/$fname" | sha256sum -c - >/dev/null 2>&1 \
+      || { rm -f "$CACHE/$fname"; die "sai checksum: $fname"; }
   fi
 
   st="$CACHE/stage.$$"
   rm -rf "$st"; mkdir -p "$st"
-  extract_deb_data "$CACHE/$file" "$st"
+  case "$fname" in
+    *.deb)         extract_deb_data "$CACHE/$fname" "$st" ;;
+    *.tar.gz|*.tgz) tar -xzf "$CACHE/$fname" -C "$st" ;;
+    *)             rm -rf "$st"; die "định dạng gói không hỗ trợ: $fname" ;;
+  esac
 
-  # Support both relative paths (bin/foo, lib/bar.so) and full prefix paths (data/data/com.tgfn.scratch/files/usr/bin/foo)
+  # Hỗ trợ cả đường dẫn tương đối (bin/foo) và đường dẫn đầy đủ (data/data/com.tgfn.scratch/files/usr/bin/foo)
   stage_root="$st"
-  if [ -d "$st${APP_PREFIX#/}" ]; then
-    stage_root="$st${APP_PREFIX#/}"
-  elif [ -d "$st$APP_PREFIX" ]; then
+  if [ -d "$st$APP_PREFIX" ]; then
     stage_root="$st$APP_PREFIX"
   fi
 
@@ -168,7 +190,7 @@ install_one() {
 
   mv "$DB/installed/$name.new" "$DB/installed/$name"
   rm -f "$tmp"
-  echo "Đã cài $name $ver (.deb) vào $APP_PREFIX"
+  echo "Đã cài $name $ver vào $APP_PREFIX"
 }
 
 remove_one() {
@@ -201,11 +223,9 @@ cmd=${1:-help}
 if [ $# -gt 0 ]; then shift; fi
 
 case "$cmd" in
-  update)  fetch index "$INDEX.tmp" || die "không tải được index"
-           mv "$INDEX.tmp" "$INDEX"; echo "Đã cập nhật: $(wc -l < "$INDEX") gói." ;;
+  update)  update_index; echo "Đã cập nhật: $(wc -l < "$INDEX") gói." ;;
   upgrade) need_index; upgrade_all ;;
-  up)      fetch index "$INDEX.tmp" || die "không tải được index"
-           mv "$INDEX.tmp" "$INDEX"; upgrade_all ;;
+  up)      update_index; upgrade_all ;;
   install) need_index; [ $# -gt 0 ] || usage; for p in "$@"; do install_one "$p"; done ;;
   remove)  [ $# -gt 0 ] || usage; for p in "$@"; do remove_one "$p"; done ;;
   list)    for f in "$DB"/installed/*; do
