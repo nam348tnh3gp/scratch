@@ -17,6 +17,7 @@ _build_python="$(command -v python$_MAJOR || true)"
 
 PKG_CONFIGURE_ARGS=(
   --with-build-python="${_build_python:-python$_MAJOR}"
+  --enable-shared   # bắt buộc: patch 0009 cho mô-đun liên kết với $(BLDLIBRARY) = libpython (Termux build kiểu shared)
   --with-system-ffi --with-system-expat --without-ensurepip
   --enable-loadable-sqlite-extensions
   --with-openssl="$DEPROOT"
