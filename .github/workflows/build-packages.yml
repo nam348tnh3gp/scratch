@@ -34,7 +34,7 @@ jobs:
           python-version: "3.14"
 
       - name: Công cụ trên máy build
-        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config
+        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm
 
       # Tự tải/cài NDK r26d nếu runner chưa có; action cung cấp cross compiler cho mọi ABI.
       - uses: nttld/setup-ndk@v1

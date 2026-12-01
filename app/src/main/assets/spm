@@ -264,6 +264,16 @@ case "$cmd" in
   list)    for f in "$DB"/installed/*; do
              if [ -f "$f" ]; then echo "$(basename "$f") $(head -n 1 "$f")"; fi
            done ;;
-  search)  need_index; [ $# -gt 0 ] || usage; grep -i "$1" "$INDEX" | cut -d'|' -f1,2 | tr '|' ' ' || true ;;
+  search)  need_index
+           # chỉ so khớp tên/phiên bản (không so với URL, sha256); không đối số thì liệt kê tất cả
+           res=$(cut -d'|' -f1,2 "$INDEX" | tr '|' ' ' | grep -i -- "${1:-}" || true)
+           if [ -n "$res" ]; then
+             echo "$res" | while read -r n v; do
+               if [ -f "$DB/installed/$n" ]; then echo "$n $v [đã cài]"; else echo "$n $v"; fi
+             done
+           else
+             echo "spm: không có gói nào khớp '${1:-}' (index có $(wc -l < "$INDEX") gói; thử: spm update)" >&2
+             exit 1
+           fi ;;
   *)       usage ;;
 esac
