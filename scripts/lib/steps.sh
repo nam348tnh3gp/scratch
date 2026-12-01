@@ -14,7 +14,11 @@ step_fetch() {
 
 step_extract() {
   rm -rf "$SRC_DIR"; mkdir -p "$SRC_DIR" "$BUILD_DIR" "$STAGE"
-  tar -xf "$SRC_ARCHIVE" -C "$SRC_DIR" --strip-components=1
+  if [ "${PKG_SKIP_EXTRACT:-0}" = 1 ]; then
+    cp "$SRC_ARCHIVE" "$SRC_DIR/"          # nguồn không phải tarball (vd. cacert.pem)
+  else
+    tar -xf "$SRC_ARCHIVE" -C "$SRC_DIR" --strip-components=1
+  fi
   if [ "${PKG_BUILD_IN_SRC:-0}" = 1 ]; then BUILD_DIR="$SRC_DIR"; fi
 }
 

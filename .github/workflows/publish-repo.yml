@@ -5,6 +5,12 @@ name: Publish spm repo (GitHub Pages)
 on:
   workflow_call:
   workflow_dispatch:
+  # Đổi trình tạo index/trang Pages thì tự đăng lại (build APK đã bỏ qua các file này).
+  push:
+    branches: [ main ]
+    paths:
+      - 'scripts/make-spm-index.py'
+      - '.github/workflows/publish-repo.yml'
 
 permissions:
   contents: read

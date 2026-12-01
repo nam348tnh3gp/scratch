@@ -89,12 +89,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Shell mặc định: bash của prefix nếu đã cài (kèm APK hoặc cài bằng spm), nếu không thì mksh của Android. */
+    private fun loginShell(): String {
+        val bash = File("$hardPrefix/bin/bash")
+        return if (bash.isFile && bash.canExecute()) bash.path else "/system/bin/sh"
+    }
+
+    /**
+     * Cài các gói .deb kèm trong APK (thư mục assets/<abi>/boot, file .deb: bash, readline, ncurses) vào prefix ở lần chạy đầu
+     * hoặc khi APK mang bản mới hơn. Ghi vào cơ sở dữ liệu spm nên `spm list/upgrade/remove` thấy các gói này.
+     * Lỗi ở bước này không làm app dừng: shell tự quay về mksh.
+     */
+    private fun installBundledPackages(abi: String) {
+        try {
+            val debs = (assets.list("$abi/boot") ?: emptyArray()).filter { it.endsWith(".deb") }.sorted()
+            if (debs.isEmpty()) return
+            val dbDir = File("$hardPrefix/var/lib/spm")
+            val marker = File(dbDir, ".bundled")
+            val signature = debs.joinToString("\n")
+            if (marker.exists() && marker.readText() == signature && File("$hardPrefix/bin/bash").exists()) return
+            File(dbDir, "installed").mkdirs()
+
+            val installer = DebInstaller(File(hardPrefix), "data/data/$appPkg/files/usr")
+            for (deb in debs) {
+                // tên file: <gói>_<phiên bản>_<arch>.deb
+                val parts = deb.removeSuffix(".deb").split('_')
+                if (parts.size < 3) continue
+                val name = parts[0]
+                val version = parts[1]
+                val files = assets.open("$abi/boot/$deb").use { installer.install(it) }
+                File(dbDir, "installed/$name").writeText(version + "\n" + files.joinToString("\n") + "\n")
+            }
+            marker.writeText(signature)
+        } catch (e: Exception) {
+            android.util.Log.e("scratch", "cài gói kèm APK thất bại", e)
+        }
+    }
+
     /** File khởi tạo cho mksh tương tác (qua biến ENV): prompt, hàm bb/spm, màu cho ls. */
     private fun ensureShellRc() {
         // '§' là ký tự '$' dành cho shell (tránh Kotlin nội suy).
         val rc = """
             # tạo tự động bởi tgfn scratch - sẽ bị ghi đè mỗi lần mở app
-            export PS1='§{PWD} § '
+            export PS1='§ '
             export HISTFILE="$hardHome/.sh_history"
             export HISTSIZE=2000
             bb() {
@@ -156,7 +193,8 @@ class MainActivity : AppCompatActivity() {
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["LANG"] = "en_US.UTF-8"
-        env["SHELL"] = "/system/bin/sh"
+        env["SHELL"] = loginShell()
+        env["PS1"] = "\$ "          // bash lấy PS1 từ môi trường; mksh đặt lại trong ~/.mkshrc
         env["ENV"] = "$hardHome/.mkshrc"
         env.remove("LD_PRELOAD")
         return env.map { "${it.key}=${it.value}" }.toTypedArray()
@@ -404,6 +442,7 @@ class MainActivity : AppCompatActivity() {
 
         abi = resolveSupportedAbi()
         bootstrapRootfsAndSpm(abi)
+        installBundledPackages(abi)
         ensureBusyboxLink()
         ensureShellRc()
 
@@ -676,17 +715,18 @@ exit 1
         val id = nextId++
 
         // Shell tương tác (mksh của Android) chạy trên PTY thật; ENV trỏ tới ~/.mkshrc.
+        val shellPath = loginShell()
         val session = TerminalSession(
-            "/system/bin/sh",
+            shellPath,
             hardHome,
-            arrayOf("sh"),
+            arrayOf(File(shellPath).name),
             buildEnv(),
             5000,
             sessionClient
         )
 
         val button = Button(this).apply {
-            text = "sh $id"
+            text = "${File(shellPath).name} $id"
             textSize = 12f
             isAllCaps = false
             isFocusable = false

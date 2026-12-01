@@ -50,3 +50,11 @@ Các patch sysroot khác của Termux (paths.h, stdio.h, unistd.h...) CHƯA đư
 3. `build-release.yml` xoá `app/src/main/assets` rồi ghi lại `spm` bản chỉ hiểu `.tar.gz`; bản `assets/spm` trong repo thì đọc được
    `.deb`. APK phát hành vì vậy không cài được `.deb` từ index. Nên bỏ heredoc, dùng thẳng `assets/spm` đã có.
 4. `scripts/make-spm-index.py` gốc có lỗi cú pháp (`...\n"::`), job publish-repo sẽ fail; bản trong gói này đã sửa.
+
+## Gói kèm APK và gói mới (nano, curl, wget)
+- `build-release.yml` tải `bash`, `readline`, `ncurses` (.deb) từ release `packages` vào `assets/<abi>/boot/`; app cài chúng lần đầu
+  bằng `DebInstaller.kt` (ar + gzip + tar, không cần dpkg) và ghi vào CSDL spm. Có bash thì shell mặc định là bash, không thì mksh.
+  Vì vậy phải chạy **Build packages** (bash) trước khi build APK, nếu không APK không kèm bash (CI chỉ cảnh báo).
+- Công thức mới (chưa build thử, cần chạy Build packages để biết kết quả): `ca-certificates` (cert.pem), `openssl` (3.6.5, no-comp),
+  `curl` (8.23.0, không HTTP/2-3), `wget` (1.25.0, cần `lzip`), `nano` (9.3, không libmagic). Phụ thuộc: curl/wget -> openssl -> ca-certificates;
+  nano -> ncurses. zlib dùng bản trong sysroot NDK. `PKG_SKIP_EXTRACT=1` cho nguồn không phải tarball (cacert.pem).

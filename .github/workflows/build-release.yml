@@ -3,6 +3,20 @@ name: Build Release APK (com.tgfn.scratch)
 on:
   push:
     branches: [ main ]
+    # Không build APK khi chỉ đổi file không ảnh hưởng APK (gói spm, tài liệu, test, workflow khác).
+    # Lưu ý: scripts/spm, scripts/make-deb.sh và native/ vẫn kích hoạt build vì APK dùng chúng.
+    paths-ignore:
+      - 'packages/**'
+      - 'docs/**'
+      - 'tests/**'
+      - '**.md'
+      - 'scripts/scratch-build.sh'
+      - 'scripts/build-scratch.sh'
+      - 'scripts/lib/**'
+      - 'scripts/make-spm-index.py'
+      - '.github/workflows/build-packages.yml'
+      - '.github/workflows/build-termux-packages.yml'
+      - '.github/workflows/publish-repo.yml'
   workflow_dispatch:
 
 permissions:
@@ -254,6 +268,29 @@ jobs:
 
           echo "==> Danh sách assets & jniLibs"
           find "$GITHUB_WORKSPACE/app/src/main/assets" "$GITHUB_WORKSPACE/app/src/main/jniLibs" -type f | sort
+
+      # Kèm bash (+ readline, ncurses) vào APK để shell mặc định là bash ngay lần mở đầu tiên.
+      # Lấy .deb từ release "packages" (do workflow "Build packages" tạo). Thiếu thì APK vẫn build, shell dùng mksh.
+      - name: Kèm bash vào APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for pair in arm64-v8a:aarch64 armeabi-v7a:arm x86_64:x86_64 x86:i686; do
+            abi="${pair%%:*}"; arch="${pair##*:}"
+            dir="app/src/main/assets/$abi/boot"
+            mkdir -p "$dir"
+            tmp="$(mktemp -d)"
+            if ! gh release download packages --dir "$tmp" \
+                 --pattern "bash_*_${arch}.deb" --pattern "readline_*_${arch}.deb" --pattern "ncurses_*_${arch}.deb"; then
+              echo "::warning::Chưa có release 'packages' hoặc thiếu .deb cho $arch: APK $abi sẽ không kèm bash (chạy workflow Build packages trước)"
+              continue
+            fi
+            for n in bash readline ncurses; do
+              f="$(ls "$tmp"/${n}_*_${arch}.deb 2>/dev/null | sort -V | tail -n 1 || true)"
+              if [ -n "$f" ]; then cp "$f" "$dir/"; else echo "::warning::thiếu $n cho $arch"; fi
+            done
+            ls -l "$dir"
+          done
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
