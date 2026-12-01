@@ -115,6 +115,31 @@ class MainActivity : AppCompatActivity() {
             File("$hardHome/.mkshrc").writeText(rc)
         } catch (_: Exception) {
         }
+        ensureShellTools()
+    }
+
+    /**
+     * Hàm shell trong ~/.mkshrc chỉ có ở mksh; bash (và mọi shell/chương trình khác) cần file thật trong PATH.
+     * Tạo `bb` (chạy busybox) và ~/.bashrc mặc định (alias ls/ll) nếu chưa có.
+     */
+    private fun ensureShellTools() {
+        try {
+            val bbScript = File("$hardPrefix/bin/bb")
+            bbScript.parentFile?.mkdirs()
+            bbScript.writeText("#!/system/bin/sh\nexec \"$busyboxLinkPath\" \"§@\"\n".replace('§', '$'))
+            bbScript.setReadable(true, false)
+            bbScript.setExecutable(true, false)
+
+            val bashrc = File("$hardHome/.bashrc")
+            if (!bashrc.exists()) {
+                bashrc.writeText(
+                    "# tạo tự động lần đầu bởi tgfn scratch - sửa thoải mái\n" +
+                    "alias ls='bb ls --color=auto'\n" +
+                    "alias ll='ls -la'\n"
+                )
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun buildEnv(): Array<String> {

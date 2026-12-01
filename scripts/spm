@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/system/bin/sh
 # spm - trình quản lý gói tối giản của scratch (prefix cứng). Bản gốc duy nhất: scripts/spm.
 # Đọc index và gói .deb (ar: debian-binary, control.tar.*, data.tar.*) hoặc .tar.gz từ repo HTTP(S) hoặc thư mục.
 set -eu
