@@ -28,7 +28,8 @@ PKG_CONFIGURE_ARGS=(
   ac_cv_posix_semaphores_enabled=yes ac_cv_func_sem_open=yes ac_cv_func_sem_timedwait=yes
   ac_cv_func_sem_getvalue=yes ac_cv_func_sem_unlink=yes
   ac_cv_func_shm_open=yes ac_cv_func_shm_unlink=yes
-  ac_cv_working_tzset=yes ac_cv_header_sys_xattr_h=no ac_cv_func_getgrent=yes
+  ac_cv_working_tzset=yes ac_cv_header_sys_xattr_h=no
+  ac_cv_func_getgrent=yes   # như Termux; hàm rỗng do android-grp-compat.h cung cấp (xem CPPFLAGS bên dưới)
   # API 24: các hàm sau chưa có trong bionic
   ac_cv_func_fexecve=no ac_cv_func_getlogin_r=no ac_cv_func_getloadavg=no
   ac_cv_func_sem_clockwait=no ac_cv_func_preadv2=no ac_cv_func_pwritev2=no
@@ -37,6 +38,8 @@ PKG_CONFIGURE_ARGS=(
 
 LDFLAGS="${LDFLAGS/-Wl,--as-needed/} -landroid-posix-semaphore"
 export LDFLAGS
+CPPFLAGS="${CPPFLAGS:-} -include $PKG_DIR/android-grp-compat.h"
+export CPPFLAGS
 
 pkg_pre_configure() {
   [ -n "$_build_python" ] || die "python: cần python$_MAJOR trên máy build (--with-build-python)"

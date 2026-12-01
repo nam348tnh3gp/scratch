@@ -39,8 +39,8 @@ fetch_verified() {
         --retry 8 --retry-all-errors --retry-delay 2 --retry-max-time 300 \
         -o "$file.part" "$url"; then
       rm -f "$file.part"
-      # GNU Bash patches: thử mirror dự phòng nếu kernel.org bị timeout.
-      if [[ "$url" == https://mirrors.kernel.org/gnu/bash/bash-*-patches/* ]]; then
+      # Mọi tệp GNU (bash, readline, wget...): thử mirror dự phòng nếu kernel.org bị timeout.
+      if [[ "$url" == https://mirrors.kernel.org/gnu/* ]]; then
         fallback="${url/https:\/\/mirrors.kernel.org/https:\/\/ftp.gnu.org}"
         log "Mirror chính lỗi, retry qua $fallback"
         if ! curl -fL --connect-timeout 20 --max-time 90 \
