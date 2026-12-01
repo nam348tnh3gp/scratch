@@ -6,6 +6,7 @@
 has_hook() { declare -F "$1" >/dev/null; }
 
 step_fetch() {
+  if [ "${PKG_NO_SOURCE:-0}" = 1 ]; then SRC_ARCHIVE=""; return 0; fi   # gói tự chứa mã nguồn trong packages/<tên>/
   [ -n "${PKG_SRCURL:-}" ] || die "$PKG_NAME: thiếu PKG_SRCURL"
   fetch_verified "$PKG_SRCURL" "$(basename "$PKG_SRCURL")" "${PKG_SHA256:-}"
   SRC_ARCHIVE="$FETCHED"
@@ -14,7 +15,9 @@ step_fetch() {
 
 step_extract() {
   rm -rf "$SRC_DIR"; mkdir -p "$SRC_DIR" "$BUILD_DIR" "$STAGE"
-  if [ "${PKG_SKIP_EXTRACT:-0}" = 1 ]; then
+  if [ "${PKG_NO_SOURCE:-0}" = 1 ]; then
+    :
+  elif [ "${PKG_SKIP_EXTRACT:-0}" = 1 ]; then
     cp "$SRC_ARCHIVE" "$SRC_DIR/"          # nguồn không phải tarball (vd. cacert.pem)
   else
     tar -xf "$SRC_ARCHIVE" -C "$SRC_DIR" --strip-components=1

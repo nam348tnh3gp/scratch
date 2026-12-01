@@ -28,8 +28,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # CPython cross-compile cần một python cùng phiên bản minor trên máy build (--with-build-python).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
       - name: Công cụ trên máy build
-        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl
+        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config
 
       # Tự tải/cài NDK r26d nếu runner chưa có; action cung cấp cross compiler cho mọi ABI.
       - uses: nttld/setup-ndk@v1
