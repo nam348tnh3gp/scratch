@@ -10,7 +10,11 @@ PKG_DEPENDS=""
 
 pkg_configure() { :; }
 pkg_make() {
-  $CC $CFLAGS $CPPFLAGS -c "$PKG_DIR/semaphore.c" -o semaphore.o
+  # Termux sửa sẵn sysroot NDK (paths.h có _PATH_TMP của Termux; semaphore.h đổi tên sem_open -> libandroid_sem_open).
+  # Ở đây NDK nguyên bản nên truyền bằng macro tại dòng lệnh.
+  local defs=(-D_PATH_TMP="\"$SCRATCH_PREFIX/tmp/\"" -Dsem_open=libandroid_sem_open
+              -Dsem_close=libandroid_sem_close -Dsem_unlink=libandroid_sem_unlink)
+  $CC $CFLAGS $CPPFLAGS "${defs[@]}" -fPIC -c "$PKG_DIR/semaphore.c" -o semaphore.o
   $CC $LDFLAGS -shared semaphore.o -o libandroid-posix-semaphore.so
   $AR rcu libandroid-posix-semaphore.a semaphore.o
 }
