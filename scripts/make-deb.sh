@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Đóng gói một thư mục PREFIX (có bin/, lib/, ...) thành .deb kiểu termux
 # Dùng: make-deb.sh NAME VERSION ARCH PREFIX_DIR OUT_DIR [DEPENDS] [DESC]
+#   (nén gzip để busybox của app giải được; Termux dùng xz)
 #   ARCH theo Termux: aarch64 | arm | i686 | x86_64 | all
 set -euo pipefail
 
@@ -23,8 +24,8 @@ chmod -Rf u+rw,g-rwx,o-rwx "$WORK/data" || true
 find "$WORK/data$PREFIX" -type d -empty -delete 2>/dev/null || true
 mkdir -p "$WORK/data$PREFIX"
 
-( cd "$WORK/data" && XZ_OPT="-T0" tar --sort=name --mtime="@$EPOCH" \
-    --owner=0 --group=0 --numeric-owner -cJf "$WORK/data.tar.xz" -H gnu . )
+( cd "$WORK/data" && tar --sort=name --mtime="@$EPOCH" \
+    --owner=0 --group=0 --numeric-owner -czf "$WORK/data.tar.gz" -H gnu . )
 
 SIZE=$(du -sk "$WORK/data" | cut -f1)
 {
@@ -39,10 +40,10 @@ SIZE=$(du -sk "$WORK/data" | cut -f1)
 } > "$WORK/DEBIAN/control"
 
 ( cd "$WORK/DEBIAN" && tar --sort=name --mtime="@$EPOCH" \
-    --owner=0 --group=0 --numeric-owner -cJf "$WORK/control.tar.xz" -H gnu . )
+    --owner=0 --group=0 --numeric-owner -czf "$WORK/control.tar.gz" -H gnu . )
 echo "2.0" > "$WORK/debian-binary"
 
 DEB="$OUT_DIR/${NAME}_${VERSION}_${ARCH}.deb"
 rm -f "$DEB"
-( cd "$WORK" && ar cr "$DEB" debian-binary control.tar.xz data.tar.xz )
+( cd "$WORK" && ar cr "$DEB" debian-binary control.tar.gz data.tar.gz )
 echo "$DEB"

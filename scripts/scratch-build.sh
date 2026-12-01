@@ -102,7 +102,7 @@ build_pkg() {   # build_pkg TÊN [top]
   fi
   # Nạp gói vừa có vào "sysroot phụ thuộc" để gói sau tìm thấy header/lib.
   mkdir -p "$DEPS_DIR/$ARCH"
-  ar p "$deb" data.tar.xz | tar -xJ -C "$DEPS_DIR/$ARCH"
+  ar p "$deb" data.tar.gz | tar -xz -C "$DEPS_DIR/$ARCH"
   BUILT="$BUILT $name"
 }
 

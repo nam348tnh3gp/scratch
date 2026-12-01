@@ -1,7 +1,7 @@
 # spm repo & .deb
 
 ## Định dạng gói
-`.deb` giống termux-packages: `ar` gồm `debian-binary`, `control.tar.xz`, `data.tar.xz`;
+`.deb` giống termux-packages: `ar` gồm `debian-binary`, `control.tar.gz`, `data.tar.gz` (gzip, để busybox của app giải nén được; spm vẫn nhận cả xz);
 trong data là đường dẫn đầy đủ `./data/data/com.tgfn.scratch/files/usr/...`.
 `scripts/make-deb.sh` đóng gói một thư mục (busybox + spm được đóng bằng script này trong CI).
 

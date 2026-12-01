@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -272,3 +275,20 @@ jobs:
           path: |
             app/build/outputs/apk/release/app-release.apk
             spm-repo/**
+
+      - name: Đưa .deb busybox lên release "packages"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view packages >/dev/null 2>&1 || gh release create packages --title "spm packages" \
+            --notes "File .deb cho spm (prefix /data/data/com.tgfn.scratch/files/usr). Index nằm trên GitHub Pages." || true
+          gh release upload packages spm-repo/*/*.deb --clobber
+
+  publish:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-repo.yml

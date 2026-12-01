@@ -33,10 +33,10 @@ bash "$ROOT/scripts/scratch-build.sh" -a host -o "$T/out" hello
 fail() { echo "SELFTEST FAIL: $*" >&2; exit 1; }
 deb="$T/out/hello_1.0-2_host.deb"
 [ -f "$deb" ] && [ -f "$T/out/libgreet_1.0-0_host.deb" ] || fail "thiếu .deb: $(ls "$T/out")"
-list=$(ar p "$deb" data.tar.xz | tar -tJ)
+list=$(ar p "$deb" data.tar.gz | tar -tz)
 echo "$list" | grep -q "^\./data/data/com.tgfn.scratch/files/usr/bin/hello$" || fail "thiếu bin/hello trong deb"
-ar p "$deb" control.tar.xz | tar -xJO ./control | grep -q '^Depends: libgreet$' || fail "Depends sai"
-ex="$T/ex"; mkdir -p "$ex"; ar p "$deb" data.tar.xz | tar -xJ -C "$ex"
+ar p "$deb" control.tar.gz | tar -xzO ./control | grep -q '^Depends: libgreet$' || fail "Depends sai"
+ex="$T/ex"; mkdir -p "$ex"; ar p "$deb" data.tar.gz | tar -xz -C "$ex"
 [ "$(head -n1 "$ex$PFX/bin/hello-sh")" = "#!$PFX/bin/sh" ] || fail "shebang chưa sửa: $(head -n1 "$ex$PFX/bin/hello-sh")"
 strings "$ex$PFX/bin/hello" | grep -q "$PFX/etc/hello.conf" || fail "patch @SCRATCH_PREFIX@ không áp dụng"
 mkdir -p "$T/idx-in"; cp "$T/out/"*.deb "$T/idx-in/"
