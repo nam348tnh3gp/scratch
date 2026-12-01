@@ -43,9 +43,13 @@ jobs:
           python3 -I scripts/make-spm-index.py debs site "$BASE" "${{ steps.pages.outputs.base_url }}"
           for a in site/*/index; do echo "== $a"; cat "$a"; done
 
+      # Tên artifact theo lần chạy (run_attempt): chạy lại ("Re-run") không còn 2 artifact trùng tên "github-pages".
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: site
 
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
