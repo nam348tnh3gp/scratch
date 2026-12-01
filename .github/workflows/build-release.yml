@@ -42,6 +42,8 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
 
       - name: Build BusyBox & spm packages for 4 ABIs (using Termux config & patches)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -e
 
@@ -57,7 +59,7 @@ jobs:
           wget -qO- "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" | tar -xjf - --strip-components=1 -C "$WORK_DIR/src"
 
           wget -q "https://raw.githubusercontent.com/termux/termux-packages/master/packages/busybox/busybox.config" -O "$TERMUX_RAW/busybox.config" || true
-          curl -fsSL "https://api.github.com/repos/termux/termux-packages/contents/packages/busybox" -o "$TERMUX_RAW/pkg_meta.json" || true
+          curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN:-}" "https://api.github.com/repos/termux/termux-packages/contents/packages/busybox" -o "$TERMUX_RAW/pkg_meta.json" || true
 
           if [ -s "$TERMUX_RAW/pkg_meta.json" ]; then
             export TERMUX_RAW
@@ -109,6 +111,9 @@ jobs:
 
             sed -i 's/struct in6_ifreq/struct bb_in6_ifreq/g' networking/interface.c networking/ifconfig.c
             sed -i 's/syncfs(fd);/sync();/g' coreutils/sync.c
+            # Tương đương patch 0003 của Termux (API >= 24 đã có strchrnul trong bionic); làm sẵn
+            # để build không phụ thuộc việc tải patch từ GitHub API (có thể bị 403/rate limit).
+            sed -i '/^# *undef HAVE_STRCHRNUL/d' include/platform.h
 
             if [ -s "$TERMUX_RAW/busybox.config" ]; then
               cp "$TERMUX_RAW/busybox.config" .config
