@@ -57,11 +57,11 @@ recipe_deps() {
   (
     PKG_NAME="$1"
     PKG_DIR="$PKGS_DIR/$1"
-    PKG_DEPENDS=""; PKG_BUILD_DEPENDS=""
+    PKG_DEPENDS=""; PKG_BUILD_DEPENDS=""; PKG_CONFIGURE_ARGS=()
     # shellcheck disable=SC1090
     . "$PKG_DIR/build.sh"
     printf '%s,%s' "$PKG_DEPENDS" "$PKG_BUILD_DEPENDS" \
-      | tr ',' '\n' | sed -E 's/\([^)]*\)//g; s/[[:space:]]//g' | grep -v '^$' | sort -u | tr '\n' ' '
+      | tr ',' '\n' | sed -E 's/\([^)]*\)//g; s/[[:space:]]//g' | { grep -v '^$' || true; } | sort -u | tr '\n' ' '
   )
 }
 
@@ -84,12 +84,13 @@ run_recipe() {
 BUILT=""; STACK=""
 
 build_pkg() {   # build_pkg TÊN [top]
-  local name="$1" top="${2:-}" d deb
+  local name="$1" top="${2:-}" d deb deps
   case " $BUILT " in *" $name "*) return 0 ;; esac
   [ -f "$PKGS_DIR/$name/build.sh" ] || die "không có công thức packages/$name/build.sh"
   case " $STACK " in *" $name "*) die "vòng phụ thuộc:$STACK $name" ;; esac
   STACK="$STACK $name"
-  for d in $(recipe_deps "$name"); do build_pkg "$d"; done
+  deps="$(recipe_deps "$name")"   # gán riêng để lỗi khi nạp công thức làm dừng build
+  for d in $deps; do build_pkg "$d"; done
   STACK="${STACK% "$name"}"
 
   deb=$(find "$OUT_DIR" -maxdepth 1 -name "${name}_*_${ARCH}.deb" 2>/dev/null | sort | tail -1)

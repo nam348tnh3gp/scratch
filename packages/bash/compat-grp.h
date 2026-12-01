@@ -1,6 +1,7 @@
-/* getgrent/setgrent/endgrent và getpwent/setpwent/endpwent chỉ có từ Android API 26; NDK API 24 không khai báo
- * và libc không export. Termux vá thẳng sysroot NDK bằng stub rỗng (ndk-patches/*/grp.h.patch); ở đây chèn qua -include.
- * Hệ quả: bash completion không gợi ý tên nhóm/người dùng, vốn vô nghĩa trên Android. */
+/* getgrent/setgrent/endgrent và getpwent/setpwent/endpwent chỉ có từ Android API 26: NDK API 24 không khai báo
+ * và libc không export. Termux vá thẳng sysroot NDK bằng stub rỗng (file ndk-patches/NDK_VERSION/grp.h.patch);
+ * ở đây chèn bằng -include. Hệ quả: bash completion không gợi ý tên nhóm/người dùng, vốn vô nghĩa trên Android.
+ * LƯU Ý: không viết chuỗi sao-gạch-chéo (đóng comment) vào đây, nó sẽ kết thúc comment sớm. */
 #ifndef SCRATCH_COMPAT_GRP_H
 #define SCRATCH_COMPAT_GRP_H
 #include <grp.h>

@@ -31,9 +31,11 @@ PKG_CONFIGURE_ARGS=(
 CC_FOR_BUILD="$(command -v clang || command -v gcc)"
 export CC_FOR_BUILD
 
-# API 24 thiếu getgrent/setgrent/endgrent/getpwent... (Termux vá thẳng sysroot NDK; ở đây chèn stub qua -include, PKG_DIR đã đặt khi nạp công thức).
-CPPFLAGS="$CPPFLAGS -include $PKG_DIR/compat-grp.h"
-export CPPFLAGS
+# API 24 thiếu getgrent/setgrent/endgrent/getpwent... (Termux vá thẳng sysroot NDK). Ở đây chèn stub bằng -include,
+# CHỈ ở bước make (đặt trên dòng lệnh make nên truyền xuống mọi make con) để không làm nhiễu các phép thử của configure.
+_compat_cppflags() { printf '%s -include %s/compat-grp.h' "$CPPFLAGS" "$PKG_DIR"; }
+pkg_make() { make -j"$JOBS" CPPFLAGS="$(_compat_cppflags)"; }
+pkg_make_install() { make install DESTDIR="$STAGE" CPPFLAGS="$(_compat_cppflags)"; }
 
 # Patch upstream bash53-001..020; sha256 lấy từ công thức Termux, nằm trong packages/bash/SHA256SUMS.
 pkg_fetch_extra() {
