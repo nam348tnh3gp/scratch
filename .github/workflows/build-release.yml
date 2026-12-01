@@ -123,6 +123,23 @@ jobs:
               echo "CONFIG_$1=\"$2\"" >> .config
             }
 
+            set_y() {
+              sed -i "/^\(# \)\?CONFIG_$1[ =]/d" .config
+              echo "CONFIG_$1=y" >> .config
+            }
+
+            # spm cần: wget HTTPS (tải từ GitHub Pages), ar + tar xz (giải .deb)
+            set_y WGET
+            set_y FEATURE_WGET_HTTPS
+            set_y FEATURE_WGET_OPENSSL
+            set_y FEATURE_WGET_LONG_OPTIONS
+            set_y SSL_CLIENT
+            set_y AR
+            set_y FEATURE_AR_LONG_FILENAMES
+            set_y FEATURE_SEAMLESS_XZ
+            set_y UNXZ
+            set_y XZCAT
+
             set_str CROSS_COMPILER_PREFIX ""
             set_str SYSROOT ""
             set_str EXTRA_CFLAGS ""
@@ -182,17 +199,23 @@ jobs:
             cp "$GITHUB_WORKSPACE/app/src/main/assets/spm" "$ASSET_ABI_DIR/spm"
             chmod 755 "$ASSET_ABI_DIR/busybox" "$ASSET_ABI_DIR/spm"
 
-            local PKG_NAME="busybox-${BB_VER}-1.tar.gz"
-
-            tar -czf "$REPO_ABI_DIR/$PKG_NAME" \
-              --owner=0 --group=0 -C "$STAGE_DIR" .
+            # Đóng gói .deb kiểu Termux (prefix com.tgfn.scratch) và index cho spm
+            local TARCH
+            case "$ABI" in
+              arm64-v8a) TARCH=aarch64 ;;
+              armeabi-v7a) TARCH=arm ;;
+              x86_64) TARCH=x86_64 ;;
+              x86) TARCH=i686 ;;
+            esac
+            local PKG_NAME="busybox_${BB_VER}-1_${TARCH}.deb"
+            bash "$GITHUB_WORKSPACE/scripts/make-deb.sh" busybox "${BB_VER}-1" "$TARCH" "$STAGE_DIR" "$REPO_ABI_DIR" "" "BusyBox ${BB_VER} cho scratch" >/dev/null
 
             local SUM
             SUM=$(sha256sum "$REPO_ABI_DIR/$PKG_NAME" | cut -d' ' -f1)
 
             printf "busybox|%s-1|%s|%s|\n" "$BB_VER" "$PKG_NAME" "$SUM" > "$REPO_ABI_DIR/index"
 
-            cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.tar.gz"
+            cp "$REPO_ABI_DIR/$PKG_NAME" "$ASSET_ABI_DIR/busybox-pkg.deb"
             cp "$REPO_ABI_DIR/index" "$ASSET_ABI_DIR/spm-index"
 
             # JNI PTY của Termux (terminal-emulator) -> libtermux.so, được JNI.java nạp bằng System.loadLibrary("termux")

@@ -612,18 +612,26 @@ exit 1
         prefixSpm.setExecutable(true, false)
         extractAssetPath("$abi/spm", prefixSpm, executable = true)
 
+        // Index ban đầu (offline) lấy từ APK; chỉ ghi khi chưa có để không đè index tải bằng `spm update` từ GitHub Pages.
         val indexFile = File("$hardPrefix/var/lib/spm/index")
-        extractAssetPath("$abi/spm-index", indexFile, executable = false)
-        if (!indexFile.exists()) {
-            indexFile.writeText("busybox|1.36.1-1|busybox-1.36.1-1.tar.gz||\n")
+        if (!indexFile.exists() || indexFile.length() == 0L) {
+            extractAssetPath("$abi/spm-index", indexFile, executable = false)
         }
-
-        // Tên file gói lấy từ cột 3 của index (CI: busybox-<ver>-1.tar.gz); asset trong APK là busybox-pkg.tar.gz.
-        val busyboxPkgName = indexFile.readLines().map { it.split('|') }
-            .firstOrNull { it.size >= 3 && it[0] == "busybox" }?.get(2) ?: "busybox-1.36.1-1.tar.gz"
+        val localIndex = File("$hardPrefix/var/repo/index")
         File("$hardPrefix/var/repo").mkdirs()
-        extractAssetPath("$abi/busybox-pkg.tar.gz", File("$hardPrefix/var/repo/$busyboxPkgName"), executable = false)
-        indexFile.copyTo(File("$hardPrefix/var/repo/index"), overwrite = true)
+        // Gói busybox kèm APK làm repo cục bộ dự phòng (tên file lấy từ cột 3 của index trong APK).
+        val seedIndex = File("$hardPrefix/var/repo/index.seed")
+        extractAssetPath("$abi/spm-index", seedIndex, executable = false)
+        val busyboxPkgName = if (seedIndex.exists()) {
+            seedIndex.readLines().map { it.split('|') }
+                .firstOrNull { it.size >= 3 && it[0] == "busybox" }?.get(2)
+        } else null
+        if (busyboxPkgName != null && !busyboxPkgName.startsWith("http")) {
+            val ext = if (busyboxPkgName.endsWith(".deb")) "deb" else "tar.gz"
+            extractAssetPath("$abi/busybox-pkg.$ext", File("$hardPrefix/var/repo/$busyboxPkgName"), executable = false)
+            seedIndex.copyTo(localIndex, overwrite = true)
+        }
+        seedIndex.delete()
 
         val rootfsSpm = File("$hardRootfs/usr/bin/spm")
         rootfsSpm.writeText(prefixSpm.readText())

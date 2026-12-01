@@ -13,20 +13,51 @@ mkdir -p "$DB/installed" "$CACHE"
 
 die() { echo "spm: $*" >&2; exit 1; }
 
-# Danh sách repo: mỗi dòng của $CONF một repo (bỏ dòng trống và dòng bắt đầu bằng #), cuối cùng luôn là $LOCAL_REPO.
+# Repo mặc định trên GitHub Pages theo kiến trúc: https://nam348tnh3gp.github.io/scratch/<arch>
+# (aarch64 | arm | x86_64 | i686). Có thể ghi đè bằng biến SPM_ARCH.
+SPM_BASE="${SPM_BASE:-https://nam348tnh3gp.github.io/scratch}"
+spm_arch() {
+  a="${SPM_ARCH:-$(uname -m 2>/dev/null || echo aarch64)}"
+  case "$a" in
+    aarch64|arm64|armv8*b|arm64-v8a) echo aarch64 ;;
+    arm|armv7*|armv8l|armeabi*) echo arm ;;
+    x86_64|amd64) echo x86_64 ;;
+    i386|i486|i586|i686|x86) echo i686 ;;
+    *) echo aarch64 ;;
+  esac
+}
+DEFAULT_REPO="${SPM_BASE%/}/$(spm_arch)"
+
+# Danh sách repo: các repo http(s) trong $CONF (mỗi dòng một repo, bỏ dòng trống và dòng '#'),
+# nếu không có repo http(s) nào thì dùng $DEFAULT_REPO (GitHub Pages); thư mục cục bộ trong $CONF
+# và $LOCAL_REPO luôn đứng sau cùng làm dự phòng khi offline.
 repo_list() {
+  have_http=0
+  locals=""
   if [ -s "$CONF" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       line=$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-      case "$line" in ''|'#'*) continue ;; esac
-      printf '%s\n' "$line"
+      case "$line" in
+        ''|'#'*) continue ;;
+        http://*|https://*) have_http=1; printf '%s\n' "$line" ;;
+        *) [ "$line" = "$LOCAL_REPO" ] || locals="$locals$line
+" ;;
+      esac
     done < "$CONF"
   fi
+  [ "$have_http" -eq 1 ] || printf '%s\n' "$DEFAULT_REPO"
+  [ -z "$locals" ] || printf '%s' "$locals"
   printf '%s\n' "$LOCAL_REPO"
 }
 
-# Tải URL về file; thử wget rồi curl. Chỉ coi là thành công khi file không rỗng.
+BB="${BUSYBOX_BIN:-}"
+[ -n "$BB" ] && [ -x "$BB" ] || BB=$(command -v busybox 2>/dev/null || command -v busybox-native 2>/dev/null || true)
+
+# Tải URL về file; thử busybox wget, wget rồi curl. Chỉ coi là thành công khi file không rỗng.
 http_get() {
+  if [ -n "$BB" ] && "$BB" wget -q -T 30 -O "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+    return 0
+  fi
   if command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
     return 0
   fi
