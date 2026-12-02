@@ -7,7 +7,7 @@ PKG_VERSION=9.3
 PKG_REVISION=0
 PKG_SRCURL="https://nano-editor.org/dist/latest/nano-$PKG_VERSION.tar.xz"
 PKG_SHA256=a9affc52c9596ee0682bcdd4ceb3c0b235eb221d83d733dfd9b0dff45897cb0d
-PKG_DEPENDS="ncurses"
+PKG_DEPENDS="libandroid-support, ncurses"
 
 PKG_CONFIGURE_ARGS=(
   ac_cv_header_glob_h=no ac_cv_header_pwd_h=no gl_cv_func_strcasecmp_works=yes

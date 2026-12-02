@@ -10,7 +10,7 @@ PKG_VERSION=3.14.10
 PKG_REVISION=0
 PKG_SRCURL="https://www.python.org/ftp/python/$PKG_VERSION/Python-$PKG_VERSION.tar.xz"
 PKG_SHA256=de414a57119abef52784d8993e341d53aed635fc2b05c2607d9f98a2c5b72032
-PKG_DEPENDS="libandroid-posix-semaphore, libbz2, libexpat, libffi, liblzma, ncurses, openssl, readline"
+PKG_DEPENDS="libandroid-support, libandroid-posix-semaphore, libbz2, libexpat, libffi, liblzma, ncurses, openssl, readline"
 
 # Python build trên máy host phải cùng phiên bản minor.
 _build_python="$(command -v python$_MAJOR || true)"

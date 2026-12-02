@@ -8,7 +8,7 @@ PKG_VERSION="$_MAIN.$_PATCHLEVEL"
 PKG_REVISION=0
 PKG_SRCURL="https://mirrors.kernel.org/gnu/readline/readline-$_MAIN.tar.gz"
 PKG_SHA256=fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc
-PKG_DEPENDS="ncurses"
+PKG_DEPENDS="libandroid-support, ncurses"
 PKG_BUILD_IN_SRC=1
 PKG_CONFIGURE_ARGS=(--with-curses --enable-multibyte bash_cv_wcwidth_broken=no)
 CFLAGS="$CFLAGS -fexceptions"

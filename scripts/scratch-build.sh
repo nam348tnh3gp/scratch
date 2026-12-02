@@ -75,6 +75,10 @@ run_recipe() {
   # shellcheck disable=SC1090
   . "$PKG_DIR/build.sh"
   [ -n "${PKG_VERSION:-}" ] || die "$PKG_NAME: công thức thiếu PKG_VERSION"
+  # Như Termux: gói khai báo phụ thuộc libandroid-support thì link tường minh (các hàm API>=26 mà ndk-patches bỏ guard).
+  case "${PKG_DEPENDS:-}" in
+    *libandroid-support*) LDFLAGS="$LDFLAGS -Wl,--no-as-needed,-landroid-support,--as-needed"; export LDFLAGS ;;
+  esac
   log "[$ARCH] $PKG_NAME $PKG_VERSION"
   step_fetch; step_extract; step_patch; step_configure; step_make; step_install
   step_massage; step_pack

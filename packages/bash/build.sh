@@ -10,7 +10,7 @@ PKG_VERSION="$_MAIN.$_PATCHLEVEL"
 PKG_REVISION=0
 PKG_SRCURL="https://mirrors.kernel.org/gnu/bash/bash-$_MAIN.tar.gz"
 PKG_SHA256=0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
-PKG_DEPENDS="readline"
+PKG_DEPENDS="libandroid-support, readline"
 PKG_BUILD_IN_SRC=1
 
 # Dùng readline cài sẵn (packages/readline), cache-var cross-compile theo Termux:
@@ -33,7 +33,11 @@ export CC_FOR_BUILD
 
 # API 24 thiếu getgrent/setgrent/endgrent/getpwent... (Termux vá thẳng sysroot NDK). Ở đây chèn stub bằng -include,
 # CHỈ ở bước make (đặt trên dòng lệnh make nên truyền xuống mọi make con) để không làm nhiễu các phép thử của configure.
-_compat_cppflags() { printf '%s -include %s/compat-grp.h' "$CPPFLAGS" "$PKG_DIR"; }
+# Khi sysroot đã được vá theo ndk-patches của Termux (SCRATCH_NDK_PATCHED=1) thì stub này thừa và còn gây định nghĩa trùng.
+_compat_cppflags() {
+  if [ "${SCRATCH_NDK_PATCHED:-0}" = 1 ]; then printf '%s' "$CPPFLAGS"
+  else printf '%s -include %s/compat-grp.h' "$CPPFLAGS" "$PKG_DIR"; fi
+}
 pkg_make() { make -j"$JOBS" CPPFLAGS="$(_compat_cppflags)"; }
 pkg_make_install() { make install DESTDIR="$STAGE" CPPFLAGS="$(_compat_cppflags)"; }
 

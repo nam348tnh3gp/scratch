@@ -8,6 +8,7 @@ die()  { printf '\033[1;31mLỖI:\033[0m %s\n' "$*" >&2; exit 1; }
 # Thay @SCRATCH_PREFIX@ / @SCRATCH_APP@ trong patch (giống @TERMUX_PREFIX@ của termux-packages).
 subst() {
   sed -e "s|@SCRATCH_PREFIX@|$SCRATCH_PREFIX|g" \
+      -e "s|@SCRATCH_HOME@|$SCRATCH_HOME|g" \
       -e "s|@SCRATCH_APP@|$SCRATCH_APP_PACKAGE|g"
 }
 
