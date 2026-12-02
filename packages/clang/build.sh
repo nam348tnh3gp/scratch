@@ -15,11 +15,11 @@ PKG_BUILD_IN_SRC=0
 
 pkg_configure() {
   command -v cmake >/dev/null && command -v ninja >/dev/null || die "clang: cần cmake và ninja trên máy build"
-  local ndk="\( {ANDROID_NDK_HOME:- \){ANDROID_NDK_ROOT:-}}" abi triple host="$WORK/host"
+  local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" abi triple host="$WORK/host"
   local toolchain_file
 
   # Tự tìm file toolchain cmake của NDK (không hardcode path)
-  toolchain_file=$(find "$ndk" -name "android.toolchain.cmake" -type f 2>/dev/null | head -n1)
+  toolchain_file=$(find "$ndk" -name "android.toolchain.cmake" -type f 2>/dev/null | head -n1 || true)
   [ -n "$toolchain_file" ] || die "clang: thiếu toolchain file của NDK (tìm trong $ndk)"
   log "clang: dùng toolchain $toolchain_file"
 
@@ -78,7 +78,7 @@ pkg_make_install() {
 }
 
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
-  local ndk="\( {ANDROID_NDK_HOME:- \){ANDROID_NDK_ROOT:-}}" major="${PKG_VERSION%%.*}" carch="$ARCH" rt t
+  local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" major="${PKG_VERSION%%.*}" carch="$ARCH" rt t
   # bản dev của LLVM không cần trên máy
   rm -rf include lib/cmake share/man share/doc share/opt-viewer share/clang/bash-autocomplete.sh
   rm -f lib/*.a
@@ -88,7 +88,7 @@ pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
   ln -sfn "$major" lib/clang/latest
 
   # Như Termux: tên có tiền tố triple là wrapper chọn đúng --target (kèm API)
-  local target="\( {CLANG_TRIPLE} \){ANDROID_API}" w
+  local target="${CLANG_TRIPLE}${ANDROID_API}" w
   for t in clang clang++ cpp gcc g++; do
     w="bin/${HOST_TRIPLE}-$t"
     rm -f "$w"
@@ -102,7 +102,7 @@ fi
 WRAP
     chmod 755 "$w"
   done
-  for t in ar ld nm objdump ranlib readelf strip; do ln -sf "\( t" "bin/ \){HOST_TRIPLE}-$t"; done
+  for t in ar ld nm objdump ranlib readelf strip; do ln -sf "$t" "bin/${HOST_TRIPLE}-$t"; done
 
   # libclang_rt.builtins: lấy sẵn từ NDK
   rt=$(ls "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux/libclang_rt.builtins-"$carch"-android.a 2>/dev/null | head -n1)
