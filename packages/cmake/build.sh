@@ -9,7 +9,7 @@ PKG_VERSION=4.5.1
 PKG_REVISION=0
 PKG_SRCURL="https://www.cmake.org/files/v${PKG_VERSION%.*}/cmake-$PKG_VERSION.tar.gz"
 PKG_SHA256=a79bf33cbe05686fdf79c2bbbcfe5e8e62ad16d3d540fa737cbedfeed41fb69e
-PKG_DEPENDS="openssl, ca-certificates"
+PKG_DEPENDS="libiconv, openssl, ca-certificates"
 PKG_BUILD_IN_SRC=0
 
 # libc++ liên kết tĩnh: máy đích không có libc++_shared.so trong prefix.
@@ -36,6 +36,8 @@ pkg_configure() {
     -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
     -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
     -DOPENSSL_ROOT_DIR="$DEPROOT" -DCMAKE_USE_OPENSSL=ON \
+    -DICONV_INCLUDE_DIR="$DEPROOT/include" -DICONV_LIBRARY="$DEPROOT/lib/libiconv.so" \
+    -DIconv_INCLUDE_DIR="$DEPROOT/include" -DIconv_LIBRARY="$DEPROOT/lib/libiconv.so" \
     -DCMAKE_SKIP_INSTALL_RPATH=ON -DBUILD_TESTING=OFF -DBUILD_CursesDialog=OFF \
     -DCMAKE_DOC_DIR=share/doc/cmake -DCMAKE_MAN_DIR=share/man \
     -DKWSYS_LFS_WORKS=1 -DKWSYS_LFS_WORKS__TRYRUN_OUTPUT= \
