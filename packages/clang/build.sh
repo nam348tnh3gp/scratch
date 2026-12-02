@@ -1,11 +1,8 @@
 # clang + lld + llvm tools 21.1.8 chạy TRÊN máy Android, cross-build bằng toolchain NDK (CMake + Ninja).
 # Theo công thức libllvm của Termux, rút gọn: chỉ projects clang;lld; backend AArch64/ARM/X86; không lldb/mlir/openmp/
 # polly/flang/compiler-rt (libclang_rt.builtins lấy sẵn từ NDK); tắt zlib/zstd/xml/ffi/terminfo để bớt gói phụ thuộc.
-# Tốn RAM/đĩa/thời gian (vài giờ mỗi kiến trúc): workflow bật zram + dọn đĩa khi dựng gói này. Chưa build thử.
-# Dùng patch của Termux cho phần được build (clang/llvm/lld): Options.td (-ftermux-rpath), driver Linux/Gnu/ToolChain
-# (-lc++_shared, đường dẫn thư viện Android, không gọi gcc, -lm), SanitizerArgs, Path.inc, rtdyld, SmallVector,
-# ItaniumDemangle, lld AArch64. Bỏ các patch của lldb/mlir/openmp/compiler-rt vì không build các thành phần đó.
-# clang-lib-Driver-ToolChain.cpp.patch: đã thêm 2 dòng header ---/+++ bị thiếu trong bản gốc của Termux.
+# Tốn RAM/đĩa/thời gian (vài giờ mỗi kiến trúc): workflow bật zram + dọn đĩa khi dựng gói này.
+# Dùng patch của Termux cho phần được build (clang/llvm/lld).
 PKG_HOMEPAGE=https://clang.llvm.org/
 PKG_DESCRIPTION="Trình biên dịch C/C++ clang, trình liên kết lld và các công cụ LLVM"
 PKG_LICENSE="Apache-2.0 WITH LLVM-exception"
@@ -18,7 +15,7 @@ PKG_BUILD_IN_SRC=0
 
 pkg_configure() {
   command -v cmake >/dev/null && command -v ninja >/dev/null || die "clang: cần cmake và ninja trên máy build"
-  local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" abi triple host="$WORK/host"
+  local ndk="\( {ANDROID_NDK_HOME:- \){ANDROID_NDK_ROOT:-}}" abi triple host="$WORK/host"
   [ -f "$ndk/build/cmake/android.toolchain.cmake" ] || die "clang: thiếu toolchain file của NDK"
   case "$ARCH" in
     aarch64) abi=arm64-v8a;   triple="aarch64-unknown-linux-android$ANDROID_API"; _tarch=AArch64 ;;
@@ -28,7 +25,7 @@ pkg_configure() {
     *) die "clang: kiến trúc không hỗ trợ: $ARCH" ;;
   esac
 
-  # 1) công cụ tblgen chạy trên máy build
+  # 1) công cụ tblgen chạy trên máy build (host)
   log "clang: dựng tblgen cho máy build"
   env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS cmake -G Ninja -S "$SRC_DIR/llvm" -B "$host" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
@@ -38,7 +35,7 @@ pkg_configure() {
   env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS ninja -C "$host" -j"$JOBS" \
     llvm-tblgen llvm-min-tblgen clang-tblgen || die "clang: dựng tblgen thất bại"
 
-  # 2) cấu hình bản đích; sysroot mặc định = files/ (usr/include, usr/lib = $SCRATCH_PREFIX/{include,lib})
+  # 2) cấu hình bản đích
   log "clang: cấu hình $ARCH ($triple)"
   env -u CC -u CXX -u AR -u RANLIB -u NM -u STRIP -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
   cmake -G Ninja -S "$SRC_DIR/llvm" -B "$BUILD_DIR" \
@@ -46,7 +43,11 @@ pkg_configure() {
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SCRATCH_PREFIX" \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384" -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
-    -DLLVM_NATIVE_TOOL_DIR="$host/bin" -DCROSS_TOOLCHAIN_FLAGS_NATIVE= \
+    -DLLVM_TABLEGEN="$host/bin/llvm-tblgen" \
+    -DLLVM_MIN_TBLGEN="$host/bin/llvm-min-tblgen" \
+    -DCLANG_TABLEGEN="$host/bin/clang-tblgen" \
+    -DLLVM_NATIVE_TOOL_DIR="$host/bin" \
+    -DCROSS_TOOLCHAIN_FLAGS_NATIVE="-DCMAKE_C_COMPILER=gcc;-DCMAKE_CXX_COMPILER=g++" \
     -DLLVM_HOST_TRIPLE="$triple" -DLLVM_DEFAULT_TARGET_TRIPLE="$triple" -DLLVM_TARGET_ARCH="$_tarch" \
     -DLLVM_ENABLE_PROJECTS='clang;lld' -DLLVM_TARGETS_TO_BUILD='AArch64;ARM;X86' \
     -DLLVM_ENABLE_PIC=ON -DLLVM_ENABLE_RTTI=ON \
@@ -71,7 +72,7 @@ pkg_make_install() {
 }
 
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
-  local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" major="${PKG_VERSION%%.*}" carch="$ARCH" rt t
+  local ndk="\( {ANDROID_NDK_HOME:- \){ANDROID_NDK_ROOT:-}}" major="${PKG_VERSION%%.*}" carch="$ARCH" rt t
   # bản dev của LLVM không cần trên máy
   rm -rf include lib/cmake share/man share/doc share/opt-viewer share/clang/bash-autocomplete.sh
   rm -f lib/*.a
@@ -80,8 +81,8 @@ pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
   ln -sf ld.lld bin/ld
   ln -sfn "$major" lib/clang/latest
 
-  # Như Termux: tên có tiền tố triple là wrapper chọn đúng --target (kèm API) để configure/libtool nhận ra compiler
-  local target="${CLANG_TRIPLE}${ANDROID_API}" w
+  # Như Termux: tên có tiền tố triple là wrapper chọn đúng --target (kèm API)
+  local target="\( {CLANG_TRIPLE} \){ANDROID_API}" w
   for t in clang clang++ cpp gcc g++; do
     w="bin/${HOST_TRIPLE}-$t"
     rm -f "$w"
@@ -95,9 +96,9 @@ fi
 WRAP
     chmod 755 "$w"
   done
-  for t in ar ld nm objdump ranlib readelf strip; do ln -sf "$t" "bin/${HOST_TRIPLE}-$t"; done
+  for t in ar ld nm objdump ranlib readelf strip; do ln -sf "\( t" "bin/ \){HOST_TRIPLE}-$t"; done
 
-  # libclang_rt.builtins: lấy sẵn từ NDK (cùng ABI), đặt vào resource dir của clang vừa dựng
+  # libclang_rt.builtins: lấy sẵn từ NDK
   rt=$(ls "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux/libclang_rt.builtins-"$carch"-android.a 2>/dev/null | head -n1)
   [ -n "$rt" ] || die "clang: không thấy libclang_rt.builtins-$carch-android.a trong NDK"
   mkdir -p "lib/clang/$major/lib/linux"
