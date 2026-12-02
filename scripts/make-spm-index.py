@@ -66,6 +66,66 @@ def sha256(path):
             h.update(b)
     return h.hexdigest()
 
+def _order(c):
+    # Thứ tự ký tự theo quy tắc phiên bản Debian: '~' nhỏ hơn mọi thứ (kể cả hết chuỗi), chữ cái nhỏ hơn ký hiệu.
+    if c == "~":
+        return -1
+    if c.isdigit():
+        return 0
+    if c.isalpha():
+        return ord(c)
+    return ord(c) + 256
+
+def _cmp_part(a, b):
+    # So sánh một đoạn (upstream hoặc revision) theo thuật toán dpkg: xen kẽ phần chữ và phần số.
+    while a or b:
+        i = 0
+        while (i < len(a) and not a[i].isdigit()) or (i < len(b) and not b[i].isdigit()):
+            ca = _order(a[i]) if i < len(a) and not a[i].isdigit() else 0
+            cb = _order(b[i]) if i < len(b) and not b[i].isdigit() else 0
+            if ca != cb:
+                return -1 if ca < cb else 1
+            i += 1
+        a, b = a[i:], b[i:]
+        i = 0
+        while i < len(a) and a[i].isdigit():
+            i += 1
+        j = 0
+        while j < len(b) and b[j].isdigit():
+            j += 1
+        na, nb = int(a[:i] or 0), int(b[:j] or 0)
+        if na != nb:
+            return -1 if na < nb else 1
+        a, b = a[i:], b[j:]
+    return 0
+
+def _split_version(v):
+    epoch = 0
+    if ":" in v:
+        e, v = v.split(":", 1)
+        epoch = int(e) if e.isdigit() else 0
+    rev = ""
+    if "-" in v:
+        v, rev = v.rsplit("-", 1)
+    return epoch, v, rev
+
+def version_cmp(a, b):
+    """So sánh hai chuỗi phiên bản kiểu Debian (epoch:upstream-revision). Trả về -1, 0 hoặc 1."""
+    ea, ua, ra = _split_version(a)
+    eb, ub, rb = _split_version(b)
+    if ea != eb:
+        return -1 if ea < eb else 1
+    return _cmp_part(ua, ub) or _cmp_part(ra, rb)
+
+def latest_only(pkgs):
+    """pkgs: danh sách (name, ver, fn, path, deps). Mỗi tên gói chỉ giữ bản có phiên bản cao nhất."""
+    best = {}
+    for item in pkgs:
+        cur = best.get(item[0])
+        if cur is None or version_cmp(item[1], cur[1]) > 0:
+            best[item[0]] = item
+    return sorted(best.values(), key=lambda x: x[0])
+
 def main():
     if len(sys.argv) < 4:
         print(__doc__)
@@ -100,6 +160,12 @@ def main():
 
     # Write per-arch index
     for arch, pkgs in by_arch.items():
+        # Release "packages" giữ mọi bản .deb cũ: index chỉ ghi bản mới nhất của từng gói
+        # (spm lấy dòng đầu tiên khớp tên, nên nếu để cả -0 và -1 thì spm cài nhầm bản cũ).
+        dropped = len(pkgs)
+        pkgs = latest_only(pkgs)
+        if dropped != len(pkgs):
+            print(f"{arch}: bỏ {dropped - len(pkgs)} bản cũ khỏi index")
         adir = os.path.join(site_dir, arch)
         os.makedirs(adir, exist_ok=True)
         lines = []
