@@ -290,7 +290,9 @@ class MainActivity : AppCompatActivity() {
         env["COLORTERM"] = "truecolor"
         env["LANG"] = "en_US.UTF-8"
         env["SHELL"] = loginShell()
-        env["PS1"] = "\$ "          // bash lấy PS1 từ môi trường; mksh đặt lại trong ~/.mkshrc
+        // Giống prompt mặc định của Termux (packages/bash/etc-bash.bashrc): \w hiện thư mục hiện tại, $HOME rút thành ~
+        // (vd ~/y2mate). mksh không hiểu \w nên ~/.mkshrc vẫn đặt lại PS1 riêng.
+        env["PS1"] = "\\[\\e[0;32m\\]\\w\\[\\e[0m\\] \\[\\e[0;97m\\]\\$\\[\\e[0m\\] "
         env["ENV"] = "$hardHome/.mkshrc"
         env.remove("LD_PRELOAD")
         return env.map { "${it.key}=${it.value}" }.toTypedArray()
