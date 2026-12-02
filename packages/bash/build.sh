@@ -7,7 +7,7 @@ PKG_LICENSE="GPL-3.0"
 _MAIN=5.3
 _PATCHLEVEL=20
 PKG_VERSION="$_MAIN.$_PATCHLEVEL"
-PKG_REVISION=0
+PKG_REVISION=1
 PKG_SRCURL="https://mirrors.kernel.org/gnu/bash/bash-$_MAIN.tar.gz"
 PKG_SHA256=0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
 PKG_DEPENDS="libandroid-support, readline"
@@ -60,6 +60,9 @@ pkg_patch() {
 
 pkg_post_install() {
   rm -f bin/bashbug share/man/man1/bashbug.1
+  # make/cmake/git... gọi $PREFIX/bin/sh (đã vá từ /bin/sh). Termux lấy sh từ gói dash; repo này chưa có dash
+  # nên bash cung cấp sh (chạy ở chế độ POSIX khi gọi qua tên sh). Nếu sau này thêm gói dash thì bỏ dòng này.
+  ln -sf bash bin/sh
   mkdir -p etc
   subst < "$PKG_DIR/etc-profile" > etc/profile
   subst < "$PKG_DIR/etc-bash.bashrc" > etc/bash.bashrc
