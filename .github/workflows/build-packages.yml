@@ -26,7 +26,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -44,8 +44,24 @@ jobs:
         with:
           python-version: "3.14"
 
+      # clang (LLVM) rất tốn RAM/đĩa: dọn bớt phần mềm cài sẵn và bật zram làm swap nén, như workflow của Termux.
+      - name: Dọn đĩa (khi dựng clang)
+        if: contains(inputs.packages, 'clang')
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Bật zram (khi dựng clang)
+        if: contains(inputs.packages, 'clang')
+        uses: ./.github/actions/zram
+        with:
+          algorithm: zstd
+          size: 16G
+          priority: 100
+          device_name: /dev/zram0
+
       - name: Công cụ trên máy build
-        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm
+        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm cmake make ninja-build
 
       # NDK đúng bản mà bộ ndk-patches (lấy từ Termux) được viết cho: r30 (mặc định) hoặc r23c; kiểm sha256 như Termux.
       - name: Cài NDK ${{ inputs.ndk }}
