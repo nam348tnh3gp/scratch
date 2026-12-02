@@ -3,10 +3,10 @@ PKG_HOMEPAGE=https://www.gnu.org/software/make/
 PKG_DESCRIPTION="Công cụ điều khiển việc sinh file từ mã nguồn (GNU make)"
 PKG_LICENSE="GPL-3.0"
 PKG_VERSION=4.4.1
-PKG_REVISION=0
+PKG_REVISION=1
 PKG_SRCURL="https://mirrors.kernel.org/gnu/make/make-$PKG_VERSION.tar.gz"
 PKG_SHA256=dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3
-PKG_DEPENDS=""
+PKG_DEPENDS="bash"   # make gọi $PREFIX/bin/sh, do bash cung cấp
 
 PKG_CONFIGURE_ARGS=(--without-guile ac_cv_lib_elf_elf_begin=no am_cv_func_iconv=no)
 # make trên arm bị treo (Termux #2983)
