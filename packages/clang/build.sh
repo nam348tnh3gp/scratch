@@ -16,7 +16,13 @@ PKG_BUILD_IN_SRC=0
 pkg_configure() {
   command -v cmake >/dev/null && command -v ninja >/dev/null || die "clang: cần cmake và ninja trên máy build"
   local ndk="\( {ANDROID_NDK_HOME:- \){ANDROID_NDK_ROOT:-}}" abi triple host="$WORK/host"
-  [ -f "$ndk/build/cmake/android.toolchain.cmake" ] || die "clang: thiếu toolchain file của NDK"
+  local toolchain_file
+
+  # Tự tìm file toolchain cmake của NDK (không hardcode path)
+  toolchain_file=$(find "$ndk" -name "android.toolchain.cmake" -type f 2>/dev/null | head -n1)
+  [ -n "$toolchain_file" ] || die "clang: thiếu toolchain file của NDK (tìm trong $ndk)"
+  log "clang: dùng toolchain $toolchain_file"
+
   case "$ARCH" in
     aarch64) abi=arm64-v8a;   triple="aarch64-unknown-linux-android$ANDROID_API"; _tarch=AArch64 ;;
     arm)     abi=armeabi-v7a; triple="armv7a-unknown-linux-androideabi$ANDROID_API"; _tarch=ARM ;;
@@ -39,7 +45,7 @@ pkg_configure() {
   log "clang: cấu hình $ARCH ($triple)"
   env -u CC -u CXX -u AR -u RANLIB -u NM -u STRIP -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
   cmake -G Ninja -S "$SRC_DIR/llvm" -B "$BUILD_DIR" \
-    -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+    -DCMAKE_TOOLCHAIN_FILE="$toolchain_file" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SCRATCH_PREFIX" \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384" -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
