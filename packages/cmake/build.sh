@@ -3,7 +3,7 @@
 # (file(DOWNLOAD https)) và libiconv (libarchive). libc++ liên kết tĩnh. Không có ccmake. Dùng đủ 5 patch Termux
 # (Android-GNU, Clang.cmake gold, CPackLib AppImage, /bin/sh -> prefix x2).
 # libuv: dùng gói libuv (CMAKE_USE_SYSTEM_LIBUV) vì bản đi kèm cần posix_spawn*/pthread_setaffinity_np mà NDK API 24 không
-# khai báo. Header rỗng android_lf.h (shim) cho libarchive đi kèm. Không truyền -D_GNU_SOURCE: zstd đi kèm khi thấy macro này sẽ gọi qsort_r (bionic chỉ khai báo từ API 36).
+# khai báo. Shim -I: android_lf.h rỗng (libarchive đi kèm) và langinfo.h (nl_langinfo). Không truyền -D_GNU_SOURCE: zstd đi kèm khi thấy macro này sẽ gọi qsort_r (bionic chỉ khai báo từ API 36).
 PKG_HOMEPAGE=https://cmake.org/
 PKG_DESCRIPTION="Bộ công cụ build, test và đóng gói CMake"
 PKG_LICENSE="BSD-3-Clause"
@@ -26,6 +26,11 @@ pkg_configure() {
   # của libarchive và cmake không kèm theo. Từ API 21 bionic đã có off_t 64-bit nên header rỗng là đủ.
   mkdir -p "$BUILD_DIR/shim"
   printf '%s\n' '#ifndef ANDROID_LF_H' '#define ANDROID_LF_H' '/* trống: API >= 21 không cần vá large file */' '#endif' > "$BUILD_DIR/shim/android_lf.h"
+  # nl_langinfo: bionic chỉ khai báo từ API 26 (cmCMakeHostSystemInformationCommand.cxx). Recipe này dùng toolchain file của NDK
+  # (không đi qua sysroot đã vá), nên đưa langinfo.h của Termux (nl_langinfo inline, không cần thư viện) vào đường dẫn -I.
+  local lh="${ROOT:-$PKG_DIR/../..}/ndk-patches/langinfo.h"
+  [ -f "$lh" ] || die "cmake: thiếu $lh"
+  cp "$lh" "$BUILD_DIR/shim/langinfo.h"
   env -u CC -u CXX -u AR -u RANLIB -u NM -u STRIP -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
   cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
