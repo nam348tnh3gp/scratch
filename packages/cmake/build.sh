@@ -1,7 +1,9 @@
 # CMake 4.5.1 — cross-compile bằng cmake của máy build với toolchain file của NDK (đích = Android, như Termux), dùng các
-# thư viện đi kèm nguồn cmake (libarchive, curl, zlib, expat, jsoncpp, libuv, rhash...) thay vì tách gói; cần openssl
+# thư viện đi kèm nguồn cmake (libarchive, curl, zlib, expat, jsoncpp, rhash...) thay vì tách gói; cần openssl
 # (file(DOWNLOAD https)) và libiconv (libarchive). libc++ liên kết tĩnh. Không có ccmake. Dùng đủ 5 patch Termux
 # (Android-GNU, Clang.cmake gold, CPackLib AppImage, /bin/sh -> prefix x2).
+# libuv: dùng gói libuv (CMAKE_USE_SYSTEM_LIBUV) vì bản đi kèm cần posix_spawn*/pthread_setaffinity_np mà NDK API 24 không
+# khai báo. Không truyền -D_GNU_SOURCE: zstd đi kèm khi thấy macro này sẽ gọi qsort_r (bionic chỉ khai báo từ API 36).
 PKG_HOMEPAGE=https://cmake.org/
 PKG_DESCRIPTION="Bộ công cụ build, test và đóng gói CMake"
 PKG_LICENSE="BSD-3-Clause"
@@ -9,7 +11,7 @@ PKG_VERSION=4.5.1
 PKG_REVISION=0
 PKG_SRCURL="https://www.cmake.org/files/v${PKG_VERSION%.*}/cmake-$PKG_VERSION.tar.gz"
 PKG_SHA256=a79bf33cbe05686fdf79c2bbbcfe5e8e62ad16d3d540fa737cbedfeed41fb69e
-PKG_DEPENDS="libiconv, openssl, ca-certificates"
+PKG_DEPENDS="libiconv, libuv, openssl, ca-certificates"
 PKG_BUILD_IN_SRC=0
 
 pkg_configure() {
@@ -24,9 +26,11 @@ pkg_configure() {
   cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_static \
-    -DCMAKE_C_FLAGS="-D_GNU_SOURCE -I$DEPROOT/include" -DCMAKE_CXX_FLAGS="-D_GNU_SOURCE -I$DEPROOT/include" \
-    -DCMAKE_EXE_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-z,max-page-size=16384" \
-    -DCMAKE_SHARED_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-z,max-page-size=16384" \
+    -DCMAKE_C_FLAGS="-I$DEPROOT/include" -DCMAKE_CXX_FLAGS="-I$DEPROOT/include" \
+    -DCMAKE_EXE_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-rpath-link,$DEPROOT/lib -Wl,-z,max-page-size=16384" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-rpath-link,$DEPROOT/lib -Wl,-z,max-page-size=16384" \
+    -DCMAKE_USE_SYSTEM_LIBUV=ON \
+    -DLibUV_INCLUDE_DIR="$DEPROOT/include" -DLibUV_LIBRARY="$DEPROOT/lib/libuv.so" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SCRATCH_PREFIX" \
     -DCMAKE_FIND_ROOT_PATH="$DEPROOT" \
     -DOPENSSL_ROOT_DIR="$DEPROOT" -DCMAKE_USE_OPENSSL=ON \
