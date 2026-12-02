@@ -24,7 +24,7 @@ pkg_configure() {
   cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_static \
-    -DCMAKE_C_FLAGS="-I$DEPROOT/include" -DCMAKE_CXX_FLAGS="-I$DEPROOT/include" \
+    -DCMAKE_C_FLAGS="-D_GNU_SOURCE -I$DEPROOT/include" -DCMAKE_CXX_FLAGS="-D_GNU_SOURCE -I$DEPROOT/include" \
     -DCMAKE_EXE_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-z,max-page-size=16384" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-z,max-page-size=16384" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SCRATCH_PREFIX" \
