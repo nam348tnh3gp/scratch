@@ -34,6 +34,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Go: make.bash cần một bản Go có sẵn làm bootstrap (gói golang).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
       # CPython cross-compile cần một python cùng phiên bản minor trên máy build (--with-build-python).
       - uses: actions/setup-python@v5
         with:
