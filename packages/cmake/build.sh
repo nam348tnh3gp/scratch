@@ -3,7 +3,7 @@
 # (file(DOWNLOAD https)) và libiconv (libarchive). libc++ liên kết tĩnh. Không có ccmake. Dùng đủ 5 patch Termux
 # (Android-GNU, Clang.cmake gold, CPackLib AppImage, /bin/sh -> prefix x2).
 # libuv: dùng gói libuv (CMAKE_USE_SYSTEM_LIBUV) vì bản đi kèm cần posix_spawn*/pthread_setaffinity_np mà NDK API 24 không
-# khai báo. Không truyền -D_GNU_SOURCE: zstd đi kèm khi thấy macro này sẽ gọi qsort_r (bionic chỉ khai báo từ API 36).
+# khai báo. Header rỗng android_lf.h (shim) cho libarchive đi kèm. Không truyền -D_GNU_SOURCE: zstd đi kèm khi thấy macro này sẽ gọi qsort_r (bionic chỉ khai báo từ API 36).
 PKG_HOMEPAGE=https://cmake.org/
 PKG_DESCRIPTION="Bộ công cụ build, test và đóng gói CMake"
 PKG_LICENSE="BSD-3-Clause"
@@ -22,11 +22,15 @@ pkg_configure() {
     aarch64) abi=arm64-v8a ;; arm) abi=armeabi-v7a ;; i686) abi=x86 ;; x86_64) abi=x86_64 ;;
     *) die "cmake: kiến trúc không hỗ trợ: $ARCH" ;;
   esac
+  # libarchive đi kèm cmake: archive.h include "android_lf.h" khi biên dịch cho Android, nhưng file này thuộc contrib/android
+  # của libarchive và cmake không kèm theo. Từ API 21 bionic đã có off_t 64-bit nên header rỗng là đủ.
+  mkdir -p "$BUILD_DIR/shim"
+  printf '%s\n' '#ifndef ANDROID_LF_H' '#define ANDROID_LF_H' '/* trống: API >= 21 không cần vá large file */' '#endif' > "$BUILD_DIR/shim/android_lf.h"
   env -u CC -u CXX -u AR -u RANLIB -u NM -u STRIP -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
   cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_static \
-    -DCMAKE_C_FLAGS="-I$DEPROOT/include" -DCMAKE_CXX_FLAGS="-I$DEPROOT/include" \
+    -DCMAKE_C_FLAGS="-I$DEPROOT/include -I$BUILD_DIR/shim" -DCMAKE_CXX_FLAGS="-I$DEPROOT/include -I$BUILD_DIR/shim" \
     -DCMAKE_EXE_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-rpath-link,$DEPROOT/lib -Wl,-z,max-page-size=16384" \
     -DCMAKE_SHARED_LINKER_FLAGS="-L$DEPROOT/lib -Wl,-rpath-link,$DEPROOT/lib -Wl,-z,max-page-size=16384" \
     -DCMAKE_USE_SYSTEM_LIBUV=ON \
