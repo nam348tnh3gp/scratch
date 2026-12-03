@@ -277,6 +277,29 @@ class MainActivity : AppCompatActivity() {
             bbScript.setReadable(true, false)
             bbScript.setExecutable(true, false)
 
+            // scratch-setup-storage: mở StorageSetupActivity (xin quyền + tạo ~/storage) rồi chờ ~/storage/.ok xuất hiện
+            val setup = File("$hardPrefix/bin/scratch-setup-storage")
+            setup.writeText(
+                ("#!/system/bin/sh\n" +
+                 "# Cấp quyền bộ nhớ và tạo ~/storage (shared, downloads, dcim, pictures, music, movies, external-N)\n" +
+                 "unset LD_LIBRARY_PATH LD_PRELOAD\n" +
+                 "rm -f \"§HOME/storage/.ok\"\n" +
+                 "/system/bin/am start --user 0 -n com.tgfn.scratch/.StorageSetupActivity >/dev/null 2>&1 || {\n" +
+                 "  echo 'Không mở được hộp thoại cấp quyền (thiếu lệnh am?). Cấp quyền Bộ nhớ trong Cài đặt > Ứng dụng.' >&2\n" +
+                 "  exit 1\n" +
+                 "}\n" +
+                 "echo 'Hãy cấp quyền Bộ nhớ trong hộp thoại hiện ra.'\n" +
+                 "i=0\n" +
+                 "while [ §i -lt 60 ]; do\n" +
+                 "  if [ -e \"§HOME/storage/.ok\" ]; then echo 'Xong: ~/storage/shared, downloads, dcim, pictures, music, movies'; exit 0; fi\n" +
+                 "  i=§((i+1)); sleep 1\n" +
+                 "done\n" +
+                 "echo 'Chưa thấy ~/storage: quyền bị từ chối hoặc hộp thoại chưa được trả lời.' >&2\n" +
+                 "exit 1\n").replace('§', '$')
+            )
+            setup.setReadable(true, false)
+            setup.setExecutable(true, false)
+
             val bashrc = File("$hardHome/.bashrc")
             if (!bashrc.exists()) {
                 bashrc.writeText(
