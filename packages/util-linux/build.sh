@@ -2,7 +2,7 @@
 # mount, setarch, taskset, nsenter, renice, flock, getopt, more, ...). Dùng các patch Termux (đường dẫn, /dev/block,
 # fix-cachestat, lsfd, nsenter...). Bỏ so với Termux: setpriv (cần libcap-ng); lsclocks vẫn build nên cần libandroid-glob (cờ --disable-lsclocks không tồn tại); không dùng patch
 # Makemodule.am (đã liên kết -landroid-glob bằng LDFLAGS). Dùng configure.ac.patch (build `col`) nên chạy autoreconf -fi
-# trên máy build (cần autoconf, automake, libtool, gettext/autopoint, pkg-config).
+# trên máy build (cần autoconf, automake, libtool, gettext/autopoint, gtk-doc-tools, pkg-config).
 # script/scriptlive cần openpty trong -lutil: bionic không có libutil.so, nên tạo stub INPUT(-lc) trong thư mục tạm. Một gói duy nhất
 # (Termux tách libsmartcols, libblkid, libmount, libuuid, ... thành gói con). Chưa build thử.
 PKG_HOMEPAGE=https://en.wikipedia.org/wiki/Util-linux
@@ -43,7 +43,7 @@ fi
 export LDFLAGS
 
 pkg_pre_configure() {   # cwd = SRC_DIR
-  autoreconf -fi || die "util-linux: autoreconf thất bại (cần autoconf automake libtool gettext autopoint pkg-config)"
+  autoreconf -fi || die "util-linux: autoreconf thất bại (cần autoconf automake libtool gettext autopoint gtk-doc-tools pkg-config)"
 }
 
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
