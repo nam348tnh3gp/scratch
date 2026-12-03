@@ -11,6 +11,18 @@ CACHE="$APP_PREFIX/var/cache/spm"
 INDEX="$DB/index"
 mkdir -p "$DB/installed" "$CACHE"
 
+# Dọn thư mục tạm của chính tiến trình này khi thoát (kể cả die/Ctrl+C). Nếu thoát lỗi đúng lúc giải nén thì xoá luôn
+# file .deb đang xử lý (có thể hỏng/cắt cụt) để lần sau tải lại thay vì giải nén lại file hỏng.
+CUR_DEB=""
+on_exit() {
+  rc=$?
+  rm -rf "$CACHE/stage.$$" "$CACHE/deb_work.$$" "$DB/new.list.$$"
+  if [ "$rc" -ne 0 ] && [ -n "$CUR_DEB" ]; then rm -f "$CUR_DEB"; fi
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 die() { echo "spm: $*" >&2; exit 1; }
 
 # Repo mặc định trên GitHub Pages theo kiến trúc: https://nam348tnh3gp.github.io/scratch/<arch>
@@ -56,7 +68,7 @@ BB="${BUSYBOX_BIN:-}"
 # Tải URL về file; thử busybox wget, wget rồi curl. Chỉ coi là thành công khi file không rỗng.
 # Khi stderr là terminal, các công cụ tự vẽ thanh tiến trình (busybox wget / wget / curl --progress-bar).
 http_get() {
-  if [ -t 2 ]; then
+  if [ -t 2 ] && [ -z "${QUIET_FETCH:-}" ]; then
     if [ -n "$BB" ] && "$BB" wget -T 30 -O "$2" "$1" && [ -s "$2" ]; then
       return 0
     fi
@@ -192,23 +204,68 @@ extract_deb_data() {
   die "không tìm thấy data.tar.* trong gói .deb: $deb"
 }
 
+# fetch_pkg <file> <đích>: dùng bản đã tải trọn vẹn nếu có; tải vào <đích>.part rồi mới đổi tên để file dở dang
+# (bị kill giữa chừng) không bao giờ bị nhận nhầm là đã tải xong.
+fetch_pkg() {
+  [ -s "$2" ] && return 0
+  if fetch "$1" "$2.part"; then mv -f "$2.part" "$2"; else rm -f "$2.part"; return 1; fi
+}
+
+# Lập kế hoạch cài: thêm vào $PLAN (phụ thuộc đứng trước) mọi gói cần cài/nâng cấp cho <gói>.
+# $VISIT chống vòng phụ thuộc (trước đây vòng phụ thuộc làm đệ quy vô hạn).
+PLAN=""; VISIT=""
+plan_install() {
+  local name e ver deps d
+  name="$1"
+  case " $VISIT " in *" $name "*) return 0 ;; esac
+  VISIT="$VISIT $name"
+  e=$(entry "$name")
+  [ -n "$e" ] || die "không tìm thấy gói: $name"
+  ver=$(field "$e" 2); deps=$(field "$e" 5)
+  if [ "$(inst_ver "$name")" = "$ver" ]; then
+    [ "${2:-}" = top ] && echo "$name $ver đã cài."
+    return 0
+  fi
+  for d in $(echo "$deps" | tr ',' ' '); do
+    if [ -n "$d" ]; then plan_install "$d"; fi
+  done
+  PLAN="$PLAN $name"
+}
+
+# Tải trước các gói trong kế hoạch, song song (tối đa $SPM_JOBS, mặc định 4). Lỗi ở đây bị bỏ qua:
+# install_one sẽ tải lại gói thiếu và báo lỗi cụ thể.
+prefetch() {
+  [ "$#" -gt 1 ] || return 0
+  local name e file fname n jobs
+  jobs=${SPM_JOBS:-4}; n=0
+  echo "Tải trước $# gói (song song, tối đa $jobs) ..."
+  for name in "$@"; do
+    e=$(entry "$name"); file=$(field "$e" 3); fname=$(basename "${file%%\?*}")
+    [ -s "$CACHE/$fname" ] && continue
+    ( QUIET_FETCH=1; fetch_pkg "$file" "$CACHE/$fname" || true ) &
+    n=$((n + 1))
+    if [ "$n" -ge "$jobs" ]; then wait; n=0; fi
+  done
+  wait
+}
+
 install_one() {
-  # local: hàm gọi đệ quy cho phụ thuộc và được upgrade_all gọi, biến dùng chung sẽ bị ghi đè
-  local name e ver file sum deps cur d fname st stage_root tmp f n_total n_done
+  # local: biến dùng chung với vòng lặp gọi hàm này sẽ bị ghi đè nếu không khai báo
+  local name e ver file sum cur fname st stage_root tmp f d dst n_total n_done
   name="$1"
   e=$(entry "$name")
   [ -n "$e" ] || die "không tìm thấy gói: $name"
-  ver=$(field "$e" 2); file=$(field "$e" 3); sum=$(field "$e" 4); deps=$(field "$e" 5)
+  ver=$(field "$e" 2); file=$(field "$e" 3); sum=$(field "$e" 4)
   cur=$(inst_ver "$name")
   if [ "$cur" = "$ver" ]; then echo "$name $ver đã cài."; return 0; fi
 
-  for d in $(echo "$deps" | tr ',' ' '); do
-    [ -n "$d" ] && install_one "$d"
-  done
-
   fname=$(basename "${file%%\?*}")
-  echo "Tải $name $ver ($file) ..."
-  fetch "$file" "$CACHE/$fname" || die "tải thất bại: $file (kiểm tra mạng, repo trong $CONF, và wget có hỗ trợ HTTPS)"
+  if [ -s "$CACHE/$fname" ]; then
+    echo "Dùng bản đã tải $name $ver ..."
+  else
+    echo "Tải $name $ver ($file) ..."
+    fetch_pkg "$file" "$CACHE/$fname" || die "tải thất bại: $file (kiểm tra mạng, repo trong $CONF, và wget có hỗ trợ HTTPS)"
+  fi
   bar 40 "$name: kiểm tra"
   if [ -n "$sum" ]; then
     echo "$sum  $CACHE/$fname" | sha256sum -c - >/dev/null 2>&1 \
@@ -218,11 +275,13 @@ install_one() {
 
   st="$CACHE/stage.$$"
   rm -rf "$st"; mkdir -p "$st"
+  CUR_DEB="$CACHE/$fname"
   case "$fname" in
     *.deb)         extract_deb_data "$CACHE/$fname" "$st" ;;
     *.tar.gz|*.tgz) tar -xzf "$CACHE/$fname" -C "$st" ;;
-    *)             rm -rf "$st"; die "định dạng gói không hỗ trợ: $fname" ;;
+    *)             CUR_DEB=""; rm -rf "$st"; die "định dạng gói không hỗ trợ: $fname" ;;
   esac
+  CUR_DEB=""
 
   # Hỗ trợ cả đường dẫn tương đối (bin/foo) và đường dẫn đầy đủ (data/data/com.tgfn.scratch/files/usr/bin/foo)
   stage_root="$st"
@@ -230,19 +289,27 @@ install_one() {
     stage_root="$st$APP_PREFIX"
   fi
 
-  tmp="$DB/new.list"
+  tmp="$DB/new.list.$$"
   (cd "$stage_root" && find . -type f -o -type l | sed 's|^\./||' | sort) > "$tmp"
   bar 70 "$name: cài file"
 
+  # Tạo thư mục một lượt: chỉ gọi mkdir cho thư mục chưa có (kiểm tra bằng builtin [ -d ], không tốn tiến trình).
+  (cd "$stage_root" && find . -type d | sed 's|^\./||; /^\.$/d') | while IFS= read -r d; do
+    [ -d "$APP_PREFIX/$d" ] || mkdir -p "$APP_PREFIX/$d"
+  done
+
+  # Chuyển file: mỗi file chỉ một lần gọi mv (trước đây là dirname + mkdir + rm + mv = 4 tiến trình/file).
+  # mv -f đổi tên đè lên file cũ nên cả file đang chạy cũng thay được. Riêng đích là thư mục hoặc symlink tới thư mục
+  # thì mv sẽ nhét file vào trong đó, nên xoá đích trước (kiểm tra bằng builtin).
   n_total=$(wc -l < "$tmp"); n_done=0
-  while read -r f; do
+  while IFS= read -r f; do
     [ -n "$f" ] || continue
-    mkdir -p "$APP_PREFIX/$(dirname "$f")"
-    rm -rf "$APP_PREFIX/$f"
-    mv -f "$stage_root/$f" "$APP_PREFIX/$f"
+    dst="$APP_PREFIX/$f"
+    if [ -L "$dst" ] || [ -d "$dst" ]; then rm -rf "$dst"; fi
+    mv -f "$stage_root/$f" "$dst"
     n_done=$((n_done + 1))
-    # cập nhật thanh mỗi ~20 file để không làm chậm việc cài
-    if [ $((n_done % 20)) -eq 0 ] && [ "$n_total" -gt 0 ]; then
+    # cập nhật thanh mỗi ~50 file để không làm chậm việc cài
+    if [ $((n_done % 50)) -eq 0 ] && [ "$n_total" -gt 0 ]; then
       bar $((70 + n_done * 29 / n_total)) "$name: cài file $n_done/$n_total"
     fi
   done < "$tmp"
@@ -251,16 +318,29 @@ install_one() {
 
   { echo "$ver"; cat "$tmp"; } > "$DB/installed/$name.new"
 
+  # File của phiên bản cũ không còn trong bản mới: một lần grep thay vì một grep cho mỗi file.
   if [ -f "$DB/installed/$name" ]; then
-    tail -n +2 "$DB/installed/$name" | while read -r f; do
-      grep -qxF "$f" "$tmp" || rm -f "$APP_PREFIX/$f"
+    tail -n +2 "$DB/installed/$name" | grep -vxFf "$tmp" | while IFS= read -r f; do
+      rm -f "$APP_PREFIX/$f"
     done
   fi
 
   mv "$DB/installed/$name.new" "$DB/installed/$name"
   rm -f "$tmp"
+  # Cài xong thì xoá .deb khỏi cache (đặt SPM_KEEP=1 để giữ lại).
+  if [ -z "${SPM_KEEP:-}" ]; then rm -f "$CACHE/$fname"; fi
   bar 100 "$name: xong"; bar_end
   echo "Đã cài $name $ver vào $APP_PREFIX"
+}
+
+# install_packages <gói...>: lập kế hoạch (phụ thuộc trước), tải trước song song, rồi cài lần lượt.
+install_packages() {
+  local p n
+  PLAN=""; VISIT=""
+  for p in "$@"; do plan_install "$p" top; done
+  # shellcheck disable=SC2086
+  prefetch $PLAN
+  for n in $PLAN; do install_one "$n"; done
 }
 
 remove_one() {
@@ -271,21 +351,51 @@ remove_one() {
 }
 
 upgrade_all() {
-  n=0
+  local f name e n
+  PLAN=""; VISIT=""
   for f in "$DB"/installed/*; do
     [ -f "$f" ] || continue
     name=$(basename "$f")
     e=$(entry "$name")
     [ -n "$e" ] || continue
     [ "$(head -n 1 "$f")" = "$(field "$e" 2)" ] && continue
+    plan_install "$name"
+  done
+  # shellcheck disable=SC2086
+  prefetch $PLAN
+  n=0
+  for name in $PLAN; do
     install_one "$name"
     n=$((n+1))
   done
   echo "Đã nâng cấp $n gói."
 }
 
+# Dọn rác của lần chạy trước bị kill: stage.*, deb_work.*, new.list.* (bỏ qua của spm khác còn đang chạy) và
+# file .part bỏ dở quá 1 ngày.
+cleanup_stale() {
+  local d p
+  for d in "$CACHE"/stage.* "$CACHE"/deb_work.* "$DB"/new.list.*; do
+    [ -e "$d" ] || continue
+    p=${d##*.}
+    if kill -0 "$p" 2>/dev/null; then continue; fi
+    rm -rf "$d"
+  done
+  rm -f "$DB/new.list"
+  find "$CACHE" -name '*.part' -mtime +1 -exec rm -f {} \; 2>/dev/null || true
+}
+
+# spm clean: xoá toàn bộ cache (.deb còn sót, file dở, thư mục tạm).
+clean_cache() {
+  local before after
+  before=$(du -sk "$CACHE" 2>/dev/null | cut -f1)
+  rm -rf "$CACHE"/*
+  after=$(du -sk "$CACHE" 2>/dev/null | cut -f1)
+  echo "Đã dọn cache: giải phóng $(( ${before:-0} - ${after:-0} )) KB."
+}
+
 usage() {
-  echo "Dùng: spm update | upgrade | up | install <gói...> | remove <gói...> | list | search <từ khoá>"
+  echo "Dùng: spm update | upgrade | up | install <gói...> | remove <gói...> | list | search <từ khoá> | clean"
   exit 1
 }
 
@@ -294,9 +404,10 @@ if [ $# -gt 0 ]; then shift; fi
 
 case "$cmd" in
   update)  update_index; echo "Đã cập nhật: $(wc -l < "$INDEX") gói." ;;
-  upgrade) need_index; upgrade_all ;;
-  up)      update_index; upgrade_all ;;
-  install) need_index; [ $# -gt 0 ] || usage; for p in "$@"; do install_one "$p"; done ;;
+  upgrade) need_index; cleanup_stale; upgrade_all ;;
+  up)      update_index; cleanup_stale; upgrade_all ;;
+  install) need_index; [ $# -gt 0 ] || usage; cleanup_stale; install_packages "$@" ;;
+  clean)   clean_cache ;;
   remove)  [ $# -gt 0 ] || usage; for p in "$@"; do remove_one "$p"; done ;;
   list)    for f in "$DB"/installed/*; do
              if [ -f "$f" ]; then echo "$(basename "$f") $(head -n 1 "$f")"; fi
