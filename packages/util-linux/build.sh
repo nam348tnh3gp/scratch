@@ -1,7 +1,9 @@
 # util-linux 2.42.4 đầy đủ theo công thức Termux (lscpu, lsblk, lsns, lsfd, cal, column, dmesg, hexdump, fdisk, mkswap,
 # mount, setarch, taskset, nsenter, renice, flock, getopt, more, ...). Dùng các patch Termux (đường dẫn, /dev/block,
-# fix-cachestat, lsfd, nsenter...). Bỏ so với Termux: setpriv (cần libcap-ng); lsclocks vẫn build nên cần libandroid-glob (cờ --disable-lsclocks không tồn tại); bỏ 2 patch
-# thay đổi configure.ac / Makemodule.am (col, lsclocks) để khỏi phải chạy autoreconf trên máy build. Một gói duy nhất
+# fix-cachestat, lsfd, nsenter...). Bỏ so với Termux: setpriv (cần libcap-ng); lsclocks vẫn build nên cần libandroid-glob (cờ --disable-lsclocks không tồn tại); không dùng patch
+# Makemodule.am (đã liên kết -landroid-glob bằng LDFLAGS). Dùng configure.ac.patch (build `col`) nên chạy autoreconf -fi
+# trên máy build (cần autoconf, automake, libtool, gettext/autopoint, pkg-config).
+# script/scriptlive cần openpty trong -lutil: bionic không có libutil.so, nên tạo stub INPUT(-lc) trong thư mục tạm. Một gói duy nhất
 # (Termux tách libsmartcols, libblkid, libmount, libuuid, ... thành gói con). Chưa build thử.
 PKG_HOMEPAGE=https://en.wikipedia.org/wiki/Util-linux
 PKG_DESCRIPTION="Tiện ích hệ thống util-linux (lscpu, lsblk, cal, column, hexdump...)"
@@ -34,7 +36,15 @@ case "$ARCH" in
   arm|i686)       PKG_CONFIGURE_ARGS+=(--disable-year2038) ;;
 esac
 LDFLAGS="${LDFLAGS/-Wl,--as-needed/} -landroid-glob -landroid-posix-semaphore"
+if [ -n "${WORK:-}" ]; then
+  mkdir -p "$WORK/stubs"; echo 'INPUT(-lc)' > "$WORK/stubs/libutil.so"
+  LDFLAGS="$LDFLAGS -L$WORK/stubs"
+fi
 export LDFLAGS
+
+pkg_pre_configure() {   # cwd = SRC_DIR
+  autoreconf -fi || die "util-linux: autoreconf thất bại (cần autoconf automake libtool gettext autopoint pkg-config)"
+}
 
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
   rm -rf include lib/pkgconfig share/man share/doc

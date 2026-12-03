@@ -61,7 +61,7 @@ jobs:
           device_name: /dev/zram0
 
       - name: Công cụ trên máy build
-        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm cmake make ninja-build
+        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm cmake make ninja-build gettext autopoint
 
       # NDK đúng bản mà bộ ndk-patches (lấy từ Termux) được viết cho: r30 (mặc định) hoặc r23c; kiểm sha256 như Termux.
       - name: Cài NDK ${{ inputs.ndk }}
