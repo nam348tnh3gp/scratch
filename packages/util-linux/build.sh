@@ -1,6 +1,6 @@
 # util-linux 2.42.4 đầy đủ theo công thức Termux (lscpu, lsblk, lsns, lsfd, cal, column, dmesg, hexdump, fdisk, mkswap,
 # mount, setarch, taskset, nsenter, renice, flock, getopt, more, ...). Dùng các patch Termux (đường dẫn, /dev/block,
-# fix-cachestat, lsfd, nsenter...). Bỏ so với Termux: setpriv (cần libcap-ng) và lsclocks (cần libandroid-glob); bỏ 2 patch
+# fix-cachestat, lsfd, nsenter...). Bỏ so với Termux: setpriv (cần libcap-ng); lsclocks vẫn build nên cần libandroid-glob (cờ --disable-lsclocks không tồn tại); bỏ 2 patch
 # thay đổi configure.ac / Makemodule.am (col, lsclocks) để khỏi phải chạy autoreconf trên máy build. Một gói duy nhất
 # (Termux tách libsmartcols, libblkid, libmount, libuuid, ... thành gói con). Chưa build thử.
 PKG_HOMEPAGE=https://en.wikipedia.org/wiki/Util-linux
@@ -10,12 +10,12 @@ PKG_VERSION=2.42.4
 PKG_REVISION=0
 PKG_SRCURL="https://www.kernel.org/pub/linux/utils/util-linux/v${PKG_VERSION%.*}/util-linux-$PKG_VERSION.tar.xz"
 PKG_SHA256=fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec
-PKG_DEPENDS="libandroid-posix-semaphore, ncurses"
+PKG_DEPENDS="libandroid-glob, libandroid-posix-semaphore, ncurses"
 
 PKG_CONFIGURE_ARGS=(
   ac_cv_func_setns=yes ac_cv_func_statx=no ac_cv_func_unshare=yes ac_cv_func_uselocale=no
   ac_cv_type_struct_statx=no ac_cv_type_struct_fanotify_event_info_header=no
-  --disable-setpriv --disable-lsclocks
+  --disable-setpriv
   --disable-agetty --disable-chmem --disable-copyfilerange --disable-eject --disable-fdformat --disable-hwclock-cmos
   --disable-ipcmk --disable-ipcrm --disable-ipcs --disable-kill --disable-last --disable-liblastlog2 --disable-logger
   --disable-lsmem --disable-makeinstall-chown --disable-makeinstall-setuid --disable-mesg --disable-mountpoint
@@ -33,7 +33,7 @@ case "$ARCH" in
   aarch64|x86_64) PKG_CONFIGURE_ARGS+=(ac_cv_func_prlimit=yes) ;;
   arm|i686)       PKG_CONFIGURE_ARGS+=(--disable-year2038) ;;
 esac
-LDFLAGS="${LDFLAGS/-Wl,--as-needed/} -landroid-posix-semaphore"
+LDFLAGS="${LDFLAGS/-Wl,--as-needed/} -landroid-glob -landroid-posix-semaphore"
 export LDFLAGS
 
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
