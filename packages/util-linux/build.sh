@@ -42,6 +42,17 @@ if [ -n "${WORK:-}" ]; then
 fi
 export LDFLAGS
 
+pkg_patch() {   # cwd = SRC_DIR (sau các *.patch)
+  # seccomp của app Android giết tiến trình (SIGSYS) khi gặp syscall lạ như cachestat thay vì trả ENOSYS:
+  # cho wrapper cachestat() trả ENOSYS để fincore dùng đường dự phòng thay vì chết.
+  if grep -q 'return syscall(SYS_cachestat' misc-utils/fincore.c; then
+    sed -i 's|^\([[:space:]]*\)return syscall(SYS_cachestat, \(.*\));|#ifdef __ANDROID__\n\1errno = ENOSYS; return -1;\n#else\n\1return syscall(SYS_cachestat, \2);\n#endif|' misc-utils/fincore.c
+    grep -q '^#include <errno.h>' misc-utils/fincore.c || sed -i '0,/^#include/s//#include <errno.h>\n#include/' misc-utils/fincore.c
+  else
+    echo "cảnh báo: không thấy lời gọi syscall(SYS_cachestat) trong fincore.c, bỏ qua bản vá ENOSYS" >&2
+  fi
+}
+
 pkg_pre_configure() {   # cwd = SRC_DIR
   autoreconf -fi || die "util-linux: autoreconf thất bại (cần autoconf automake libtool gettext autopoint gtk-doc-tools pkg-config)"
 }
