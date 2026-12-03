@@ -98,6 +98,24 @@ class MainActivity : AppCompatActivity() {
     private val busyboxLinkPath: String
         get() = "$hardPrefix/bin/busybox-native"
 
+    private val amSocketPath: String
+        get() = "/data/data/$appPkg/files/apps/scratch-am/am.sock"
+
+    /** Client socket của scratch-am (native, đóng gói trong APK như libbusybox.so) -> $PREFIX/bin/scratch-am-socket */
+    private fun ensureAmSocketLink() {
+        try {
+            val target = File("$nativeLibDir/libscratch-am-socket.so")
+            val linkPath = "$hardPrefix/bin/scratch-am-socket"
+            val link = File(linkPath)
+            link.parentFile?.mkdirs()
+            if (!target.exists()) return
+            if (link.exists() && link.canonicalPath == target.canonicalPath) return
+            link.delete()
+            Os.symlink(target.path, linkPath)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun ensureBusyboxLink() {
         try {
             val link = File(busyboxLinkPath)
@@ -277,17 +295,31 @@ class MainActivity : AppCompatActivity() {
             bbScript.setReadable(true, false)
             bbScript.setExecutable(true, false)
 
-            // scratch-setup-storage: mở StorageSetupActivity (xin quyền + tạo ~/storage) rồi chờ ~/storage/.ok xuất hiện
+            // scratch-am: gom đối số thành MỘT chuỗi shell-quote rồi đưa cho scratch-am-socket (client native, port từ termux-am-socket)
+            ensureAmSocketLink()
+            val am = File("$hardPrefix/bin/scratch-am")
+            am.writeText(
+                ("#!/system/bin/sh\n" +
+                 "# am chạy trong ứng dụng: scratch-am start|startservice|broadcast [tuỳ chọn] (xem: scratch-am help)\n" +
+                 "unset LD_LIBRARY_PATH LD_PRELOAD\n" +
+                 "cmd=''\n" +
+                 "for a in \"§@\"; do\n" +
+                 "  q=§(printf '%s' \"§a\" | sed \"s/'/'\\\\\\\\''/g\")\n" +
+                 "  cmd=\"§cmd '§q'\"\n" +
+                 "done\n" +
+                 "exec \"$hardPrefix/bin/scratch-am-socket\" \"§cmd\"\n").replace('§', '$')
+            )
+            am.setReadable(true, false)
+            am.setExecutable(true, false)
+
+            // scratch-setup-storage: nhờ scratch-am mở StorageSetupActivity (xin quyền + tạo ~/storage) rồi chờ ~/storage/.ok
             val setup = File("$hardPrefix/bin/scratch-setup-storage")
             setup.writeText(
                 ("#!/system/bin/sh\n" +
                  "# Cấp quyền bộ nhớ và tạo ~/storage (shared, downloads, dcim, pictures, music, movies, external-N)\n" +
                  "unset LD_LIBRARY_PATH LD_PRELOAD\n" +
                  "rm -f \"§HOME/storage/.ok\"\n" +
-                 "/system/bin/am start --user 0 -n com.tgfn.scratch/.StorageSetupActivity >/dev/null 2>&1 || {\n" +
-                 "  echo 'Không mở được hộp thoại cấp quyền (thiếu lệnh am?). Cấp quyền Bộ nhớ trong Cài đặt > Ứng dụng.' >&2\n" +
-                 "  exit 1\n" +
-                 "}\n" +
+                 "§PREFIX/bin/scratch-am start -n com.tgfn.scratch/.StorageSetupActivity >/dev/null || { echo 'Không mở được hộp thoại cấp quyền (hãy để app ở màn hình chính). Có thể cấp thủ công: Cài đặt > Ứng dụng > tgfn scratch > Quyền > Bộ nhớ.' >&2; exit 1; }\n" +
                  "echo 'Hãy cấp quyền Bộ nhớ trong hộp thoại hiện ra.'\n" +
                  "i=0\n" +
                  "while [ §i -lt 60 ]; do\n" +
@@ -603,6 +635,7 @@ class MainActivity : AppCompatActivity() {
     /** Dựng giao diện terminal chính và mở phiên đầu tiên (chạy trên luồng UI, sau khi môi trường sẵn sàng). */
     private fun buildMainUi() {
         loadTextSize()
+        startRequestWatcher()
         // ---- Vùng terminal ----
         terminalView = TerminalView(this, null).apply {
             setTerminalViewClient(viewClient)
@@ -946,8 +979,19 @@ exit 1
         }
     }
 
+    @Volatile private var fg = false
+    override fun onResume() { super.onResume(); fg = true }
+    override fun onPause() { fg = false; super.onPause() }
+
+    private var amServer: AmServer? = null
+
+    private fun startRequestWatcher() {
+        if (amServer == null) amServer = AmServer(this, amSocketPath) { fg }.also { it.start() }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        amServer?.stop(); amServer = null
         tabs.forEach { it.session.finishIfRunning() }
         tabs.clear()
     }

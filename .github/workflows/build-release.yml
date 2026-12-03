@@ -247,6 +247,14 @@ jobs:
             chmod 755 "$JNILIB_ABI_DIR/libtermux.so"
             file "$JNILIB_ABI_DIR/libtermux.so"
 
+            # Client của scratch-am (port từ termux-am-socket) -> libscratch-am-socket.so, MainActivity symlink thành $PREFIX/bin/scratch-am-socket
+            "$TOOLCHAIN/$CC_BIN" -std=c11 -Wall -Wextra -Os -fPIE -pie \
+              -fno-stack-protector -Wl,--gc-sections -Wl,-z,max-page-size=16384 \
+              -DSOCKET_PATH='"/data/data/com.tgfn.scratch/files/apps/scratch-am/am.sock"' \
+              -o "$JNILIB_ABI_DIR/libscratch-am-socket.so" "$GITHUB_WORKSPACE/native/scratch-am-socket.c"
+            chmod 755 "$JNILIB_ABI_DIR/libscratch-am-socket.so"
+            file "$JNILIB_ABI_DIR/libscratch-am-socket.so"
+
             echo "✅ Built $ABI"
             file "$ASSET_ABI_DIR/busybox"
             file "$JNILIB_ABI_DIR/libbusybox.so"
