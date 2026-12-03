@@ -65,6 +65,20 @@ class MainActivity : AppCompatActivity() {
 
     private var textSizeDp = 12
 
+    /** Cỡ chữ terminal (chụm để phóng/thu) được nhớ qua lần mở lại app, kể cả khi xoá task. */
+    private fun loadTextSize() {
+        try {
+            textSizeDp = getSharedPreferences("terminal", Context.MODE_PRIVATE)
+                .getInt("text_size_dp", textSizeDp).coerceIn(6, 32)
+        } catch (_: Exception) { }
+    }
+
+    private fun saveTextSize() {
+        try {
+            getSharedPreferences("terminal", Context.MODE_PRIVATE).edit().putInt("text_size_dp", textSizeDp).apply()
+        } catch (_: Exception) { }
+    }
+
     private val appPkg = "com.tgfn.scratch"
     private val hardPrefix = "/data/data/$appPkg/files/usr"
     private val hardRootfs = "/data/data/$appPkg/files/rootfs"
@@ -371,6 +385,7 @@ class MainActivity : AppCompatActivity() {
             if (scale < 0.9f || scale > 1.1f) {
                 textSizeDp = (textSizeDp + if (scale > 1f) 1 else -1).coerceIn(6, 32)
                 terminalView.setTextSize(dpToPx(textSizeDp))
+                saveTextSize()
                 return 1.0f
             }
             return scale
@@ -564,6 +579,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Dựng giao diện terminal chính và mở phiên đầu tiên (chạy trên luồng UI, sau khi môi trường sẵn sàng). */
     private fun buildMainUi() {
+        loadTextSize()
         // ---- Vùng terminal ----
         terminalView = TerminalView(this, null).apply {
             setTerminalViewClient(viewClient)
