@@ -60,21 +60,34 @@ pkg_configure() {   # cwd = BUILD_DIR; mọi biến export ở đây còn dùng 
   local hl="${SCRATCH_HOST_LLVM_DIR:-/usr/lib/llvm-21}"
   [ -x "$hl/bin/llvm-config" ] || die "rust: không thấy $hl/bin/llvm-config (cài llvm-21-dev từ apt.llvm.org hoặc đặt SCRATCH_HOST_LLVM_DIR)"
   mkdir -p "$WORK/bin"
+  # Bộ lọc dùng chung cho cả hai wrapper: libLLVM của gói clang chỉ dựng AArch64/ARM/X86, nhưng llvm-config của máy build
+  # (và llvm-config của Termux) liệt kê đủ mọi target -> rustc_llvm bật cfg cho AMDGPU/AVR/LoongArch/M68k... và liên kết lỗi
+  # ("undefined reference: LLVMInitializeAMDGPUTargetInfo"). Termux không gặp vì libllvm của họ dựng LLVM_TARGETS_TO_BUILD=all.
+  cat > "$WORK/bin/llvm-config-filter.sh" <<'FILTER'
+llvm_config_filter() {   # tham số = đối số gốc của llvm-config; stdin = đầu ra của llvm-config thật
+  local out; out=$(cat)
+  case " $* " in
+    *" --components "*)
+      tr ' ' '\n' <<<"$out" | grep -v -E '^(amdgpu|arc|avr|bpf|csky|hexagon|lanai|loongarch|m68k|mips|msp430|nvptx|powerpc|riscv|sparc|spirv|systemz|ve|webassembly|xcore|xtensa)(asmparser|codegen|desc|disassembler|info|utils|targetmca)?$' | tr '\n' ' '
+      echo ;;
+    *" --targets-built "*) echo "AArch64 ARM X86" ;;
+    *) echo "$out" ;;
+  esac
+}
+FILTER
   cat > "$WORK/bin/host-llvm-config" <<HOSTCFG
 #!/bin/bash
+. "$WORK/bin/llvm-config-filter.sh"
 out=\$("$hl/bin/llvm-config" "\$@") || exit
-if [[ " \$* " == *" --components "* ]]; then
-  tr ' ' '\\n' <<<"\$out" | grep -v '^xtensa' | tr '\\n' ' '
-  echo
-else
-  echo "\$out"
-fi
+llvm_config_filter "\$@" <<<"\$out"
 HOSTCFG
   # llvm-config của gói clang là script có shebang theo prefix trên máy Android -> chạy bằng bash và đổi gốc về DEPROOT
   cat > "$WORK/bin/target-llvm-config" <<TGTCFG
 #!/bin/bash
+. "$WORK/bin/llvm-config-filter.sh"
 export LLVM_CONFIG_PREFIX="$DEPROOT"
-exec bash "$DEPROOT/bin/llvm-config" "\$@"
+out=\$(bash "$DEPROOT/bin/llvm-config" "\$@") || exit
+llvm_config_filter "\$@" <<<"\$out"
 TGTCFG
   chmod +x "$WORK/bin/host-llvm-config" "$WORK/bin/target-llvm-config"
   # x.py (Assemble stage 2) sao chép llc, opt, llvm-cov, llvm-*... từ THƯ MỤC CHỨA llvm-config của đích. Ở Termux llvm-config nằm
