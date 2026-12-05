@@ -45,14 +45,14 @@ jobs:
           python-version: "3.14"
 
       # clang (LLVM) rất tốn RAM/đĩa: dọn bớt phần mềm cài sẵn và bật zram làm swap nén, như workflow của Termux.
-      - name: Dọn đĩa (khi dựng clang)
-        if: contains(inputs.packages, 'clang')
+      - name: Dọn đĩa (khi dựng clang/rust)
+        if: contains(inputs.packages, 'clang') || contains(inputs.packages, 'rust')
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - name: Bật zram (khi dựng clang)
-        if: contains(inputs.packages, 'clang')
+      - name: Bật zram (khi dựng clang/rust)
+        if: contains(inputs.packages, 'clang') || contains(inputs.packages, 'rust')
         uses: ./.github/actions/zram
         with:
           algorithm: zstd
@@ -61,7 +61,7 @@ jobs:
           device_name: /dev/zram0
 
       - name: Công cụ trên máy build
-        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm cmake make ninja-build gettext autopoint gtk-doc-tools
+        run: sudo apt-get update && sudo apt-get install -y ncurses-bin xz-utils patch lzip perl autoconf autoconf-archive automake libtool pkg-config nasm cmake make ninja-build gettext autopoint gtk-doc-tools libssl-dev zlib1g-dev
 
       # NDK đúng bản mà bộ ndk-patches (lấy từ Termux) được viết cho: r30 (mặc định) hoặc r23c; kiểm sha256 như Termux.
       - name: Cài NDK ${{ inputs.ndk }}
@@ -86,6 +86,31 @@ jobs:
           grep -E '^Pkg.Revision' "$NDK/source.properties"
           "$BIN/aarch64-linux-android24-clang" --version | head -n1
           echo "ndk-path=$NDK" >> "$GITHUB_OUTPUT"
+
+      # rust: rustc cho máy build cần LLVM 21 (cùng major với libLLVM của gói clang); bootstrap rustc do rustup (có sẵn trên runner) cài.
+      - name: LLVM 21 cho máy build (khi dựng rust)
+        if: contains(inputs.packages, 'rust')
+        run: |
+          set -euo pipefail
+          wget -qO "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+          chmod +x "$RUNNER_TEMP/llvm.sh"
+          sudo "$RUNNER_TEMP/llvm.sh" 21
+          sudo apt-get install -y llvm-21-dev
+          /usr/lib/llvm-21/bin/llvm-config --version
+          rustup --version
+
+      # rust cần gói clang (header LLVM + libLLVM + llvm-config) đã dựng sẵn: lấy từ release thay vì dựng lại clang cả giờ trong job này.
+      - name: Lấy gói phụ thuộc của rust từ release (khi dựng rust)
+        if: contains(inputs.packages, 'rust')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p output
+          for n in clang libc++ ndk-sysroot bash openssl ca-certificates; do
+            case " ${{ inputs.packages }} " in *" $n "*) continue ;; esac
+            gh release download packages --pattern "${n}_*_${{ matrix.arch }}.deb" --dir output --clobber || echo "không có $n trên release (sẽ được dựng)"
+          done
+          ls -lh output
 
       - name: Selftest pipeline
         run: bash tests/selftest.sh

@@ -2,15 +2,15 @@
 # Theo công thức libllvm của Termux, rút gọn: chỉ projects clang;lld; backend AArch64/ARM/X86; không lldb/mlir/openmp/
 # polly/flang/compiler-rt (libclang_rt.builtins lấy sẵn từ NDK); tắt zlib/zstd/xml/ffi/terminfo để bớt gói phụ thuộc.
 # Tốn RAM/đĩa/thời gian (vài giờ mỗi kiến trúc): workflow bật zram + dọn đĩa khi dựng gói này.
-# Dùng patch của Termux cho phần được build (clang/llvm/lld).
+# Dùng ĐỦ patch của libllvm (Termux): phần được build (clang/llvm/lld) có tác dụng; compiler-rt/lldb/mlir/openmp chưa build nhưng patch vẫn áp để khớp Termux.
 PKG_HOMEPAGE=https://clang.llvm.org/
 PKG_DESCRIPTION="Trình biên dịch C/C++ clang, trình liên kết lld và các công cụ LLVM"
 PKG_LICENSE="Apache-2.0 WITH LLVM-exception"
 PKG_VERSION=21.1.8
-PKG_REVISION=0
+PKG_REVISION=1
 PKG_SRCURL="https://github.com/llvm/llvm-project/releases/download/llvmorg-$PKG_VERSION/llvm-project-$PKG_VERSION.src.tar.xz"
 PKG_SHA256=4633a23617fa31a3ea51242586ea7fb1da7140e426bd62fc164261fe036aa142
-PKG_DEPENDS="libc++, ndk-sysroot"
+PKG_DEPENDS="libc++, ndk-sysroot, bash"
 PKG_BUILD_IN_SRC=0
 
 pkg_configure() {
@@ -80,7 +80,20 @@ pkg_make_install() {
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
   local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" major="${PKG_VERSION%%.*}" carch="$ARCH" rt t
   # bản dev của LLVM không cần trên máy
-  rm -rf include lib/cmake share/man share/doc share/opt-viewer share/clang/bash-autocomplete.sh
+  # Giữ include/llvm + include/llvm-c (gói rust dựng rustc_llvm với libLLVM này); bỏ header clang/lld và phần còn lại
+  rm -rf lib/cmake share/man share/doc share/opt-viewer share/clang/bash-autocomplete.sh
+  find include -mindepth 1 -maxdepth 1 ! -name llvm ! -name llvm-c -exec rm -rf {} + 2>/dev/null || true
+  [ -f include/llvm/Config/llvm-config.h ] || die "clang: thiếu include/llvm/Config/llvm-config.h sau install"
+  # libLLVM-<major>.so là tên mà llvm-config (--link-shared) và rustc cần
+  if [ ! -e "lib/libLLVM-$major.so" ]; then
+    rt=$(ls lib/libLLVM.so lib/libLLVM.so.* lib/libLLVM-*.so 2>/dev/null | head -n1)
+    [ -n "$rt" ] || die "clang: không thấy libLLVM*.so trong lib/"
+    ln -sf "$(basename "$rt")" "lib/libLLVM-$major.so"
+  fi
+  # llvm-config tĩnh (script bash như libllvm của Termux; LLVM_CONFIG_PREFIX đổi gốc khi dùng lúc build)
+  sed -e "s|@PKG_VERSION@|$PKG_VERSION|g" -e "s|@SCRATCH_PREFIX@|$SCRATCH_PREFIX|g" \
+      -e "s|@LLVM_TRIPLE@|${CLANG_TRIPLE}${ANDROID_API}|g" "$PKG_DIR/llvm-config.in" > bin/llvm-config
+  chmod 755 bin/llvm-config
   rm -f lib/*.a
   for t in clang cc c++ cpp gcc g++; do ln -sf "clang-$major" "bin/$t"; done
   ln -sf clang-$major bin/clang++
