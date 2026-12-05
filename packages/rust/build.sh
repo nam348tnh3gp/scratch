@@ -77,6 +77,14 @@ export LLVM_CONFIG_PREFIX="$DEPROOT"
 exec bash "$DEPROOT/bin/llvm-config" "\$@"
 TGTCFG
   chmod +x "$WORK/bin/host-llvm-config" "$WORK/bin/target-llvm-config"
+  # x.py (Assemble stage 2) sao chép llc, opt, llvm-cov, llvm-*... từ THƯ MỤC CHỨA llvm-config của đích. Ở Termux llvm-config nằm
+  # cạnh các công cụ LLVM (libllvm); ở đây llvm-config là wrapper trong $WORK/bin nên thiếu chúng
+  # ("src.symlink_metadata() failed ... $WORK/bin/llvm-cov"). Trỏ các công cụ của gói clang (đích) vào cùng thư mục.
+  local llvm_tool
+  for llvm_tool in "$DEPROOT"/bin/*; do
+    [ -e "$WORK/bin/$(basename "$llvm_tool")" ] || ln -s "$llvm_tool" "$WORK/bin/$(basename "$llvm_tool")"
+  done
+  [ -e "$WORK/bin/llvm-cov" ] || die "rust: gói clang thiếu llvm-cov (cần dựng clang với công cụ LLVM mặc định)"
   "$WORK/bin/target-llvm-config" --version >/dev/null || die "rust: target llvm-config chạy lỗi"
   log "rust: LLVM đích $("$WORK/bin/target-llvm-config" --version), LLVM máy build $("$WORK/bin/host-llvm-config" --version)"
 
@@ -192,6 +200,8 @@ pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
   # libstd/libtest .so cũng cần thấy trong lib/ (RUNPATH của rustc/cargo là $PREFIX/lib)
   for f in lib/rustlib/"$T"/lib/*.so; do [ -e "$f" ] && ln -sf "rustlib/$T/lib/$(basename "$f")" "lib/$(basename "$f")"; done
   ln -sf lld bin/rust-lld   # lld nằm trong gói clang
+  # Như TERMUX_PKG_RM_AFTER_INSTALL của Termux: bootstrap chép công cụ LLVM vào bin/, các file này thuộc gói clang
+  rm -f bin/llc bin/opt bin/sh bin/llvm-*
   rm -rf lib/rustlib/components lib/rustlib/install.log lib/rustlib/uninstall.sh lib/rustlib/rust-installer-version \
          lib/rustlib/manifest-* lib/rustlib/x86_64-unknown-linux-gnu
 
