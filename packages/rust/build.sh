@@ -21,21 +21,33 @@ pkg_patch() {   # cwd = SRC_DIR; các *.patch trong packages/rust đã được 
   # 0001-set-TERMUX_PKG_API_LEVEL: NDK compiler của bootstrap dùng API của ta thay vì 21
   sed_checked src/bootstrap/src/utils/cc_detect.rs -e "s|let api_level = \"21\";|let api_level = \"$ANDROID_API\";|"
 
-  # Như Termux khi prefix khác com.termux: cho phép sửa vendor, và dùng bản openssl-probe có đường dẫn cert theo prefix.
+  # Như Termux khi prefix khác com.termux: cho phép sửa vendor (force-allow-edit-vendor.diff) rồi đổi đường dẫn Termux trong nguồn.
+  # Termux chỉ vá một bản openssl-probe bằng [patch.crates-io]; nhưng vendor có thể chứa nhiều bản (0.1.x, 0.2.x) và crate khác,
+  # bản không được [patch] phủ vẫn mang '/data/data/com.termux/files/usr' vào cargo/rustc. Ở đây thay trực tiếp mọi chỗ trong nguồn,
+  # và với crate trong vendor thì xóa danh sách checksum file của crate đó để cargo không báo "file đã bị sửa".
   patch --silent -p1 < "$PKG_DIR/force-allow-edit-vendor.diff" || die "rust: force-allow-edit-vendor.diff lỗi"
-  local crate_src crate_dest dir
-  crate_src="$(find "$SRC_DIR/vendor" -maxdepth 1 -type d -name 'openssl-probe*' | sort | tail -n1)"
-  [ -n "$crate_src" ] && [ -d "$crate_src" ] || die "rust: không thấy vendor/openssl-probe*"
-  crate_dest="${crate_src}-custom-scratch-prefix"
-  rm -rf "$crate_dest"; cp -r "$crate_src" "$crate_dest"
-  sed_checked "$crate_dest/src/lib.rs" -e "s|/data/data/com.termux/files/usr|$SCRATCH_PREFIX|g"
-  for dir in "$SRC_DIR" "$SRC_DIR/src/tools/cargo" "$SRC_DIR/src/tools/miri"; do
-    [ -f "$dir/Cargo.toml" ] || continue
-    {
-      echo ''
-      echo '[patch.crates-io]'
-      echo "openssl-probe = { path = \"$crate_dest\" }"
-    } >> "$dir/Cargo.toml"
+  local orig='/data/data/com.termux/files/usr' f rel crate cj n=0
+  while IFS= read -r f; do
+    rel="${f#"$SRC_DIR"/}"
+    sed -i -e "s|$orig|$SCRATCH_PREFIX|g" "$f"
+    n=$((n+1)); log "rust: đã thay đường dẫn Termux trong $rel"
+    case "$rel" in
+      vendor/*)
+        crate="${rel#vendor/}"; crate="${crate%%/*}"; cj="$SRC_DIR/vendor/$crate/.cargo-checksum.json"
+        [ ! -f "$cj" ] || python3 - "$cj" <<'PY' || die "rust: không sửa được $cj"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["files"] = {}
+json.dump(d, open(p, "w"))
+PY
+        ;;
+    esac
+  done < <(grep -rIlF "$orig" "$SRC_DIR" --exclude-dir=.git --exclude-dir=target 2>/dev/null || true)
+  [ "$n" -gt 0 ] || die "rust: không thấy '$orig' trong nguồn (nguồn đổi phiên bản? kiểm tra lại openssl-probe)"
+  # Còn sót chuỗi com.termux dạng khác thì ghi ra để biết (gói sẽ bị step_massage từ chối nếu nó lọt vào binary)
+  grep -rIlF "com.termux" "$SRC_DIR" --exclude-dir=.git --exclude-dir=target 2>/dev/null | head -20 | while IFS= read -r f; do
+    warn "rust: nguồn còn 'com.termux' trong ${f#"$SRC_DIR"/}"
   done
 }
 
@@ -217,6 +229,11 @@ pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
   rm -f bin/llc bin/opt bin/sh bin/llvm-*
   rm -rf lib/rustlib/components lib/rustlib/install.log lib/rustlib/uninstall.sh lib/rustlib/rust-installer-version \
          lib/rustlib/manifest-* lib/rustlib/x86_64-unknown-linux-gnu
+
+  # Chẩn đoán: nếu còn com.termux trong file nào thì in ra (step_massage sẽ từ chối gói)
+  grep -rlaF "com.termux" . 2>/dev/null | head -10 | while IFS= read -r f; do
+    warn "rust: com.termux trong $f: $(LC_ALL=C grep -aoE '.{0,50}com\.termux.{0,50}' "$f" | head -3 | tr '\n' '|')"
+  done
 
   runpath=$("$READELF" -d bin/cargo | sed -ne 's|.*RUNPATH.*\[\(.*\)\].*|\1|p')
   [ "$runpath" = "$SCRATCH_PREFIX/lib" ] || die "rust: RUNPATH của cargo là '$runpath', cần '$SCRATCH_PREFIX/lib'"
