@@ -46,9 +46,9 @@ PY
   done < <(grep -rIlF "$orig" "$SRC_DIR" --exclude-dir=.git --exclude-dir=target 2>/dev/null || true)
   [ "$n" -gt 0 ] || die "rust: không thấy '$orig' trong nguồn (nguồn đổi phiên bản? kiểm tra lại openssl-probe)"
   # Còn sót chuỗi com.termux dạng khác thì ghi ra để biết (gói sẽ bị step_massage từ chối nếu nó lọt vào binary)
-  grep -rIlF "com.termux" "$SRC_DIR" --exclude-dir=.git --exclude-dir=target 2>/dev/null | head -20 | while IFS= read -r f; do
+  { grep -rIlF "com.termux" "$SRC_DIR" --exclude-dir=.git --exclude-dir=target 2>/dev/null || true; } | head -20 | while IFS= read -r f; do
     warn "rust: nguồn còn 'com.termux' trong ${f#"$SRC_DIR"/}"
-  done
+  done || true
 }
 
 pkg_configure() {   # cwd = BUILD_DIR; mọi biến export ở đây còn dùng ở pkg_make_install (cùng subshell)
@@ -231,9 +231,9 @@ pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
          lib/rustlib/manifest-* lib/rustlib/x86_64-unknown-linux-gnu
 
   # Chẩn đoán: nếu còn com.termux trong file nào thì in ra (step_massage sẽ từ chối gói)
-  grep -rlaF "com.termux" . 2>/dev/null | head -10 | while IFS= read -r f; do
-    warn "rust: com.termux trong $f: $(LC_ALL=C grep -aoE '.{0,50}com\.termux.{0,50}' "$f" | head -3 | tr '\n' '|')"
-  done
+  { grep -rlaF "com.termux" . 2>/dev/null || true; } | head -10 | while IFS= read -r f; do
+    warn "rust: com.termux trong $f: $(LC_ALL=C grep -aoE '.{0,50}com\.termux.{0,50}' "$f" | head -3 | tr '\n' '|' || true)"
+  done || true
 
   runpath=$("$READELF" -d bin/cargo | sed -ne 's|.*RUNPATH.*\[\(.*\)\].*|\1|p')
   [ "$runpath" = "$SCRATCH_PREFIX/lib" ] || die "rust: RUNPATH của cargo là '$runpath', cần '$SCRATCH_PREFIX/lib'"
