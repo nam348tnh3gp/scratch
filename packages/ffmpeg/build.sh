@@ -1,15 +1,16 @@
 # ffmpeg 9.1 — nguồn/sha256 và configure.patch (SONAME có số phiên bản trên Android) theo Termux.
-# Bản GỌN: chỉ codec/định dạng có sẵn trong FFmpeg + openssl (https) + zlib/bzip2/lzma. KHÔNG có libx264/x265/vpx/
-# opus/lame/dav1d/freetype/... (mỗi cái là một gói riêng trong Termux). Giấy phép: LGPLv3 (--enable-version3, không --enable-gpl).
-# Chưa build thử; máy build cần nasm cho x86/x86_64 (workflow đã cài).
+# Bản "tầng A": thêm các codec/thư viện độc lập (x264, x265, vpx, opus, lame, vorbis, theora, webp, dav1d, aom, svt-av1,
+# AMR, xvid, soxr, vidstab, zimg, lcms2, libssh, srt, zmq, libxml2, gme). CHƯA có phụ đề/phông (libass, freetype,
+# fontconfig...) và librav1e/libjxl/libvmaf/libplacebo... Giấy phép: GPL-3.0 (--enable-gpl --enable-version3).
+# Chưa build thử; máy build cần nasm (x86/x86_64) và meson (dav1d) — workflow đã cài.
 PKG_HOMEPAGE=https://ffmpeg.org
-PKG_DESCRIPTION="Công cụ và thư viện xử lý âm thanh/video (bản gọn, chưa có libx264/libvpx...)"
-PKG_LICENSE="LGPL-3.0"
+PKG_DESCRIPTION="Công cụ và thư viện xử lý âm thanh/video (kèm x264, x265, vpx, opus, dav1d, aom...)"
+PKG_LICENSE="GPL-3.0"
 PKG_VERSION=9.1
 PKG_REVISION=0
 PKG_SRCURL="https://www.ffmpeg.org/releases/ffmpeg-${PKG_VERSION}.tar.xz"
 PKG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-PKG_DEPENDS="openssl, libbz2, liblzma, ca-certificates"
+PKG_DEPENDS="openssl, libbz2, liblzma, ca-certificates, libogg, libvorbis, libtheora, libopus, libmp3lame, libvpx, libx264, libx265, libwebp, libdav1d, libaom, svt-av1, libopencore-amr, libvo-amrwbenc, xvidcore, libsoxr, libvidstab, libzimg, littlecms, libssh, libsrt, libzmq, libxml2, game-music-emu"
 
 pkg_configure() {
   local farch extra=()
@@ -28,7 +29,12 @@ pkg_configure() {
     --prefix="$SCRATCH_PREFIX" \
     --enable-shared --disable-static --disable-symver --disable-doc --disable-ffplay \
     --disable-indevs --disable-outdevs --enable-indev=lavfi \
-    --enable-version3 --enable-openssl --enable-zlib --enable-bzlib --enable-lzma \
+    --enable-gpl --enable-version3 --enable-openssl \
+    --enable-libx264 --enable-libx265 --enable-libvpx --enable-libopus --enable-libmp3lame --enable-libvorbis \
+    --enable-libtheora --enable-libwebp --enable-libdav1d --enable-libaom --enable-libsvtav1 \
+    --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libvo-amrwbenc --enable-libxvid \
+    --enable-libsoxr --enable-libvidstab --enable-libzimg --enable-lcms2 --enable-libssh --enable-libsrt \
+    --enable-libzmq --enable-libxml2 --enable-libgme --enable-zlib --enable-bzlib --enable-lzma \
     "${extra[@]}" \
     || die "ffmpeg: configure thất bại (xem ffbuild/config.log)"
 }

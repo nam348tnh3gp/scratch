@@ -119,3 +119,28 @@ step_pack() {
     "$deps" "${PKG_DESCRIPTION:-$PKG_NAME}" >/dev/null
   log "đã tạo $OUT_DIR/${PKG_NAME}_${ver}_${ARCH}.deb"
 }
+
+# cmake_android <thư-mục-nguồn> [đối số cmake...] — cross-compile bằng cmake của máy build + toolchain file của NDK (như
+# gói cmake). Chạy trong BUILD_DIR. Thư viện C++ liên kết libc++ tĩnh (không phụ thuộc gói libc++).
+cmake_android() {
+  local src="$1" ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" abi; shift
+  command -v cmake >/dev/null || die "$PKG_NAME: cần cmake trên máy build"
+  [ -f "$ndk/build/cmake/android.toolchain.cmake" ] || die "$PKG_NAME: thiếu toolchain file của NDK"
+  case "$ARCH" in
+    aarch64) abi=arm64-v8a ;; arm) abi=armeabi-v7a ;; i686) abi=x86 ;; x86_64) abi=x86_64 ;;
+    *) die "$PKG_NAME: kiến trúc không hỗ trợ: $ARCH" ;;
+  esac
+  local lf="-L$DEPROOT/lib -Wl,-rpath-link,$DEPROOT/lib -Wl,-rpath=$SCRATCH_PREFIX/lib -Wl,-z,max-page-size=16384 ${CMAKE_EXTRA_LDFLAGS:-}"
+  env -u CC -u CXX -u AR -u RANLIB -u NM -u STRIP -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+  cmake -S "$src" -B "$BUILD_DIR" \
+    -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_static -DANDROID_ARM_NEON=ON \
+    -DCMAKE_C_FLAGS="-I$DEPROOT/include -fPIC ${CMAKE_EXTRA_CFLAGS:-}" -DCMAKE_CXX_FLAGS="-I$DEPROOT/include -fPIC ${CMAKE_EXTRA_CFLAGS:-}" \
+    -DCMAKE_EXE_LINKER_FLAGS="$lf" -DCMAKE_SHARED_LINKER_FLAGS="$lf" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SCRATCH_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_FIND_ROOT_PATH="$DEPROOT" -DCMAKE_PREFIX_PATH="$DEPROOT" \
+    -DCMAKE_SKIP_INSTALL_RPATH=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_TESTING=OFF \
+    "$@" || die "$PKG_NAME: cmake cấu hình thất bại"
+}
+
+# Kiểm tra cross compiler trước configure kiểu autotools tự viết (x264, libvpx...) đã có trong step mặc định; ở đây không cần.
