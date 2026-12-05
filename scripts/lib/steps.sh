@@ -144,3 +144,38 @@ cmake_android() {
 }
 
 # Kiểm tra cross compiler trước configure kiểu autotools tự viết (x264, libvpx...) đã có trong step mặc định; ở đây không cần.
+
+# meson_android <thư-mục-nguồn> [đối số meson...] — cross-compile bằng meson (file cross sinh tại chỗ, như packages/libdav1d).
+# Cấu hình vào $BUILD_DIR/out; dùng meson_make / meson_install làm pkg_make / pkg_make_install.
+meson_android() {
+  local src="$1" fam cpu; shift
+  command -v meson >/dev/null || die "$PKG_NAME: cần meson trên máy build"
+  case "$ARCH" in
+    aarch64) fam=aarch64 cpu=aarch64 ;; arm) fam=arm cpu=armv7 ;; i686) fam=x86 cpu=i686 ;; x86_64) fam=x86_64 cpu=x86_64 ;;
+    *) die "$PKG_NAME: kiến trúc không hỗ trợ: $ARCH" ;;
+  esac
+  cat > "$BUILD_DIR/cross.txt" <<CF
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = '$AR'
+strip = '$STRIP'
+pkg-config = 'pkg-config'
+[host_machine]
+system = 'android'
+cpu_family = '$fam'
+cpu = '$cpu'
+endian = 'little'
+[properties]
+needs_exe_wrapper = true
+[built-in options]
+c_args = ['-I$DEPROOT/include', '-fPIC']
+cpp_args = ['-I$DEPROOT/include', '-fPIC']
+c_link_args = ['-L$DEPROOT/lib', '-Wl,-rpath=$SCRATCH_PREFIX/lib', '-Wl,-z,max-page-size=16384']
+cpp_link_args = ['-L$DEPROOT/lib', '-Wl,-rpath=$SCRATCH_PREFIX/lib', '-Wl,-z,max-page-size=16384', '-static-libstdc++']
+CF
+  meson setup "$BUILD_DIR/out" "$src" --cross-file "$BUILD_DIR/cross.txt" --prefix="$SCRATCH_PREFIX" --libdir=lib \
+    --buildtype=release "$@" || die "$PKG_NAME: meson thất bại"
+}
+meson_make() { ninja -C "$BUILD_DIR/out" -j"$JOBS"; }
+meson_install() { DESTDIR="$STAGE" ninja -C "$BUILD_DIR/out" install; }

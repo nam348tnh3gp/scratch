@@ -1,7 +1,7 @@
 # ffmpeg 9.1 — nguồn/sha256 và configure.patch (SONAME có số phiên bản trên Android) theo Termux.
 # Bản "tầng A": thêm các codec/thư viện độc lập (x264, x265, vpx, opus, lame, vorbis, theora, webp, dav1d, aom, svt-av1,
-# AMR, xvid, soxr, vidstab, zimg, lcms2, libssh, srt, zmq, libxml2, gme). CHƯA có phụ đề/phông (libass, freetype,
-# fontconfig...) và librav1e/libjxl/libvmaf/libplacebo... Giấy phép: GPL-3.0 (--enable-gpl --enable-version3).
+# AMR, xvid, soxr, vidstab, zimg, lcms2, libssh, srt, zmq, libxml2, gme). CHƯA bật tầng B (recipe libass/freetype/fontconfig/fribidi/harfbuzz/libbluray/libdvdnav/libdvdread đã có sẵn trong packages/,
+# thêm vào PKG_DEPENDS + cờ --enable-lib* khi cần). CHƯA có librav1e/libjxl/libvmaf/libplacebo... Giấy phép: GPL-3.0 (--enable-gpl --enable-version3).
 # Chưa build thử; máy build cần nasm (x86/x86_64) và meson (dav1d) — workflow đã cài.
 PKG_HOMEPAGE=https://ffmpeg.org
 PKG_DESCRIPTION="Công cụ và thư viện xử lý âm thanh/video (kèm x264, x265, vpx, opus, dav1d, aom...)"
