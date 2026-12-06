@@ -77,6 +77,27 @@ step_install() {
 }
 
 # Tương đương termux_step_massage: dọn, strip, sửa shebang, kiểm tra đường dẫn cứng.
+# Kiểm tra ELF sau khi dựng, để lỗi dạng "cannot locate symbol __aarch64_ldadd4_acq_rel / __eqtf2" (lúc chạy trên máy) dừng ngay ở CI:
+# - aarch64: ký hiệu UND thuộc compiler-rt (outline atomics __aarch64_*, long double 128-bit __*tf*, số nguyên 128-bit __*ti*) không có trong bionic,
+#   nên phải được liên kết tĩnh từ libclang_rt.builtins; thiếu = thư viện không nạp được (libtool hay bỏ builtins khi liên kết thư viện C++).
+# - mọi kiến trúc: DT_NEEDED không có trong gói, không có trong phụ thuộc đã nạp (DEPROOT) và không phải thư viện hệ thống Android -> cảnh báo.
+ELF_BUILTIN_RE='^(__aarch64_[a-z0-9_]+|__(add|sub|mul|div|neg|eq|ne|lt|le|gt|ge|unord|cmp)tf[0-9]|__(extend|trunc)[a-z0-9]*tf[a-z0-9]*|__(float|fixuns|fix)[a-z0-9]*(tf|ti)[a-z0-9]*|__(u?div|u?mod|mulo|mul|ashl|ashr|lshr)ti[0-9])$'
+ELF_SYSTEM_LIB_RE='^(libc|libm|libdl|liblog|libandroid|libz|libstdc\+\+|libEGL|libGLESv[123]|libOpenSLES|libvulkan|libjnigraphics|libmediandk|libnativewindow|libaaudio|libcamera2ndk|libbinder_ndk|libnativehelper|libsync|libandroid_runtime)\.so$'
+audit_elf() {   # audit_elf <file> <root>
+  local f="$1" root="$2" rel syms miss need
+  rel="${f#"$root"/}"
+  if [ "$ARCH" = aarch64 ]; then
+    syms=$("$READELF" --dyn-syms -W "$f" 2>/dev/null | awk '$7=="UND"{n=$8; sub(/@.*/,"",n); print n}') || true
+    miss=$(grep -E "$ELF_BUILTIN_RE" <<<"$syms" | sort -u | head -6 | tr '\n' ' ') || true
+    [ -z "$miss" ] || die "$PKG_NAME: $rel thiếu hàm compiler-rt (không có trong bionic): ${miss}-> thiếu libclang_rt.builtins khi liên kết"
+  fi
+  for need in $("$READELF" -d -W "$f" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'); do
+    if [[ "$need" =~ $ELF_SYSTEM_LIB_RE ]]; then continue; fi
+    [ -e "$root/lib/$need" ] || [ -e "$DEPROOT/lib/$need" ] || [ -e "$(dirname "$f")/$need" ] \
+      || warn "$PKG_NAME: $rel cần $need nhưng không có trong gói hay phụ thuộc đã nạp (thiếu PKG_DEPENDS?)"
+  done
+}
+
 step_massage() {
   local root="$STAGE$SCRATCH_PREFIX" f outside rel leaks
   [ -d "$root" ] || die "$PKG_NAME: không có $root sau install (make install bỏ qua DESTDIR/prefix?)"
@@ -95,6 +116,7 @@ step_massage() {
       leaks=$(LC_ALL=C grep -aoE '(^|[^A-Za-z0-9_./-])/(etc|usr|tmp|var|bin|sbin)(/[A-Za-z0-9_.+-]+)*' "$f" \
                 | sed 's|^[^/]*||' | sort -u | head -8 | tr '\n' ' ' || true)
       [ -z "$leaks" ] || warn "$PKG_NAME: $rel chứa đường dẫn ngoài prefix: $leaks"
+      case "$f" in *.a) ;; *) audit_elf "$f" "$root" ;; esac
     elif [ "$(head -c2 "$f" 2>/dev/null)" = '#!' ]; then
       case "$rel" in
         bin/*|sbin/*|libexec/*)
