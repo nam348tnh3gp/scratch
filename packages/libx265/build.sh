@@ -1,4 +1,4 @@
-# x265 4.3 theo Termux (2 patch; @TERMUX_CLANG_TARGET_*@ bỏ trống vì wrapper clang đã mang --target). GPL-2.0.
+# x265 4.3 theo Termux (2 patch; @TERMUX_CLANG_TARGET_*@ thay bằng --target=<triple><API> khi vá). GPL-2.0.
 # 64-bit: gộp 8/10/12-bit vào một thư viện (như Arch/Termux); 32-bit: chỉ 8-bit, tắt asm. Chưa build thử.
 PKG_HOMEPAGE=https://www.x265.org/
 PKG_DESCRIPTION="Bộ mã hoá video H.265/HEVC"
@@ -12,6 +12,8 @@ PKG_DEPENDS="libandroid-posix-semaphore"
 pkg_patch() {
   local v; v=$(sed -En 's/^.*set\(X265_BUILD ([0-9]+).*$/\1/p' source/CMakeLists.txt)
   [ "$v" = 217 ] || die "x265: SOVERSION $v != 217 (xem lại các gói phụ thuộc)"
+  # Như Termux: lệnh biên dịch file .S gọi thẳng compiler (không qua toolchain cmake) nên phải tự mang --target.
+  sed_checked source/CMakeLists.txt -e "s|@SCRATCH_CLANG_TARGET@|--target=${CLANG_TRIPLE}${ANDROID_API}|"
 }
 
 _x265_cmake() {   # _x265_cmake <thư-mục-build> [đối số...]
