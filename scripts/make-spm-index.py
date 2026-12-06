@@ -5,7 +5,8 @@ Dùng: make-spm-index.py <thư-mục-deb> <thư-mục-site> <url-gốc-chứa-de
 
 Kết quả trong <thư-mục-site>:
   index.html                       trang chủ liệt kê kiến trúc
-  <arch>/index                     index cho spm:  tên|phiên-bản|URL-deb|sha256|phụ-thuộc
+  <arch>/index                     index cho spm:  tên|phiên-bản|URL-deb|sha256|phụ-thuộc|byte-của-deb|KiB-sau-khi-cài
+                                   (hai cột cuối cho spm in "Need to get"/"After this operation" như apt; spm cũ bỏ qua chúng)
   <arch>/index.html                danh sách gói của arch
   <arch>/<tên>/index.html          trang chuyển hướng tới file .deb (meta refresh)
   .nojekyll
@@ -47,6 +48,30 @@ def read_control(path):
                         text = tf.extractfile(ti).read().decode("utf-8", "replace")
                         return text
     raise ValueError("không tìm thấy control trong " + path)
+
+def installed_kb(path):
+    """Dung lượng sau khi cài (KiB): mỗi file thường làm tròn lên khối 4 KiB như du. None nếu không đọc được data.tar
+    (ví dụ nén zstd mà thư viện chuẩn không mở được): khi đó cột để trống và spm bỏ dòng dung lượng."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(8) != b"!<arch>\n":
+                return None
+            while True:
+                hdr = f.read(60)
+                if len(hdr) < 60:
+                    return None
+                name = hdr[0:16].decode("ascii", "ignore").strip().rstrip("/")
+                size = int(hdr[48:58].decode("ascii").strip() or "0")
+                if name.startswith("data.tar"):
+                    total = 0
+                    with tarfile.open(fileobj=f, mode="r|*") as tf:
+                        for ti in tf:
+                            if ti.isreg():
+                                total += (ti.size + 4095) // 4096 * 4
+                    return total
+                f.seek(size + (size % 2), 1)
+    except Exception:
+        return None
 
 def parse_control(text):
     d = {}
@@ -173,7 +198,8 @@ def main():
             url = f"{base_url}/{fn}"
             digest = sha256(path)
             depstr = ",".join(d.strip() for d in deps.split(",") if d.strip()) if deps else ""
-            lines.append(f"{name}|{ver}|{url}|{digest}|{depstr}")
+            kb = installed_kb(path)
+            lines.append(f"{name}|{ver}|{url}|{digest}|{depstr}|{os.path.getsize(path)}|{'' if kb is None else kb}")
             # redirect page
             pdir = os.path.join(adir, name)
             os.makedirs(pdir, exist_ok=True)

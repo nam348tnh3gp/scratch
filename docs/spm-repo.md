@@ -7,6 +7,37 @@ trong data là đường dẫn đầy đủ `./data/data/com.tgfn.scratch/files/
 
 ## Index của spm
 Mỗi dòng: `tên|phiên-bản|file-hoặc-URL|sha256|phụ-thuộc,cách,nhau,phẩy`.
+Hai cột tuỳ chọn ở cuối (do `scripts/make-spm-index.py` ghi): `byte-của-deb` và `KiB-sau-khi-cài` (mỗi file làm tròn lên khối 4 KiB như `du`).
+spm dùng chúng để in `[1,234 kB]` ở dòng `Get:`, `Need to get ... of archives.` và `After this operation, ...` như apt. Index cũ hoặc
+index tự tạo bằng `build-scratch.sh` không có hai cột này thì spm bỏ qua các dòng đó, mọi thứ khác vẫn chạy.
+
+## Đầu ra của spm install / upgrade / remove / autoremove
+
+Đầu ra bắt chước apt 2.8 và dpkg 1.22 của Termux (spm chạy không hỏi xác nhận, nên giống `apt -y`):
+
+```
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following additional packages will be installed:
+  libvpx libx264 openssl
+The following NEW packages will be installed:
+  ffmpeg libvpx libx264 openssl
+0 upgraded, 4 newly installed, 0 to remove and 0 not upgraded.
+Need to get 7,494 kB of archives.
+After this operation, 7,799 kB of additional disk space will be used.
+Get:1 https://.../packages libx264 aarch64 1-0 [2,027 kB]
+Fetched 7,494 kB in 4s (1,873 kB/s)
+Selecting previously unselected package libx264.
+(Reading database ... 20 files and directories currently installed.)
+Preparing to unpack .../libx264_1-0_aarch64.deb ...
+Unpacking libx264 (1-0) ...
+Setting up libx264 (1-0) ...
+```
+
+- Tải song song tối đa `SPM_JOBS` (mặc định 4); trên terminal có dòng trạng thái `42% [Working] x/y`.
+- Mọi gói được tải và kiểm tra sha256 trước khi cài: lỗi thì dừng với `E: Failed to fetch ...` hoặc `E: Hash Sum mismatch ...` mà chưa đụng tới prefix.
+- `spm autoremove -n` in thêm các dòng `Remv <gói> [<phiên bản>]` như `apt -s`.
 Cột 3 có thể là URL tuyệt đối (index trên GitHub Pages trỏ thẳng tới file trong Release).
 `$PREFIX/etc/spm/repo`: mỗi dòng một repo (URL hoặc thư mục); spm thử lần lượt rồi lùi về `$PREFIX/var/repo`.
 

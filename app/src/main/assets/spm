@@ -16,7 +16,7 @@ mkdir -p "$DB/installed" "$DB/deps" "$DB/manual" "$DB/auto" "$CACHE"
 CUR_DEB=""
 on_exit() {
   rc=$?
-  rm -rf "$CACHE/stage.$$" "$CACHE/deb_work.$$" "$DB/new.list.$$" "$CACHE/edges.$$"
+  rm -rf "$CACHE/stage.$$" "$CACHE/deb_work.$$" "$DB/new.list.$$" "$CACHE/edges.$$" "$CACHE"/job.$$.*
   if [ "$rc" -ne 0 ] && [ -n "$CUR_DEB" ]; then rm -f "$CUR_DEB"; fi
 }
 trap on_exit EXIT
@@ -24,6 +24,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 die() { echo "spm: $*" >&2; exit 1; }
+# Lỗi theo kiểu apt: "E: ..." (cùng mã thoát 1 như die).
+edie() { echo "E: $*" >&2; exit 1; }
 
 # Repo mặc định trên GitHub Pages theo kiến trúc: https://nam348tnh3gp.github.io/scratch/<arch>
 # (aarch64 | arm | x86_64 | i686). Có thể ghi đè bằng biến SPM_ARCH.
@@ -87,25 +89,111 @@ http_get() {
   if command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
     return 0
   fi
-  if command -v curl >/dev/null 2>&1 && curl -fsSL --max-time 60 -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+  if command -v curl >/dev/null 2>&1 && curl -fsSL --max-time "${SPM_MAX_TIME:-60}" -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
     return 0
   fi
   rm -f "$2"
   return 1
 }
 
-# Thanh tiến trình theo giai đoạn của một gói: bar <phần trăm> <nhãn>. Chỉ vẽ khi stderr là terminal
-# (khi chạy qua pipe/CI vẫn chỉ có các dòng "Tải/Đã cài" như cũ).
-bar() {
-  [ -t 2 ] || return 0
-  b_w=20; b_f=$(( $1 * b_w / 100 )); b_i=0; b_s=""
-  while [ "$b_i" -lt "$b_w" ]; do
-    if [ "$b_i" -lt "$b_f" ]; then b_s="$b_s#"; else b_s="$b_s."; fi
-    b_i=$((b_i + 1))
-  done
-  printf '\r[%s] %3d%% %s\033[K' "$b_s" "$1" "$2" >&2
+# ===== Định dạng đầu ra theo apt/dpkg (Termux dùng apt 2.8, dpkg 1.22) =====
+# commas <số>: 1234567 -> 1,234,567
+commas() {
+  local n="$1" r=""
+  while [ "${#n}" -gt 3 ]; do r=",${n#"${n%???}"}$r"; n="${n%???}"; done
+  echo "$n$r"
 }
-bar_end() { if [ -t 2 ]; then printf '\n' >&2; fi; }
+
+# hsize <byte>: kích thước như SizeToStr của apt: "512 B", "73.6 kB", "1,234 kB", "12.3 MB".
+hsize() {
+  local v=$(( $1 * 10 )) i=0 u
+  while :; do
+    case $i in 0) u="" ;; 1) u=k ;; 2) u=M ;; 3) u=G ;; *) u=T ;; esac
+    if [ "$i" -ne 0 ] && [ "$v" -lt 1000 ]; then echo "$((v / 10)).$((v % 10)) ${u}B"; return 0; fi
+    if [ "$v" -lt 100000 ]; then echo "$(commas $(( (v + 5) / 10 ))) ${u}B"; return 0; fi
+    v=$(( v / 1000 )); i=$((i + 1))
+  done
+}
+
+# htime <giây>: 5s | 1min 5s | 1h 2min 3s
+htime() {
+  local s="$1"
+  if [ "$s" -ge 3600 ]; then echo "$((s / 3600))h $((s % 3600 / 60))min $((s % 60))s"
+  elif [ "$s" -ge 60 ]; then echo "$((s / 60))min $((s % 60))s"
+  else echo "${s}s"; fi
+}
+
+# fsize <file>: kích thước file (byte), 0 nếu chưa có.
+fsize() {
+  local s
+  s=$( { wc -c < "$1"; } 2>/dev/null ) || s=0   # lỗi mở file do shell báo, nên phải bọc nhóm lệnh mới che được
+  set -- $s
+  echo "${1:-0}"
+}
+
+apt_head() {
+  echo "Reading package lists... Done"
+  echo "Building dependency tree... Done"
+  echo "Reading state information... Done"
+}
+
+# show_list <tiêu đề> <gói...>: danh sách gói như apt (xếp A-Z, thụt 2 ô, xuống dòng theo $COLUMNS, mặc định 80).
+show_list() {
+  local title="$1" line="  " w="${COLUMNS:-80}" n first=1
+  shift
+  echo "$title"
+  for n in $(printf '%s\n' "$@" | sort); do
+    if [ "$first" = 0 ] && [ $(( ${#line} + ${#n} + 1 )) -ge "$w" ]; then echo "$line"; line="  "; first=1; fi
+    if [ "$first" = 1 ]; then line="$line$n"; first=0; else line="$line $n"; fi
+  done
+  echo "$line"
+}
+
+# db_count: số file spm đang quản lý, cho dòng "(Reading database ... N files and directories currently installed.)".
+db_count() {
+  local c f np=0
+  c=$(cat "$DB"/installed/* 2>/dev/null | wc -l) || c=0
+  for f in "$DB"/installed/*; do
+    if [ -f "$f" ]; then np=$((np + 1)); fi
+  done
+  echo $(( ${c:-0} - np ))
+}
+
+# pkg_disk_kb <gói đã cài>: dung lượng đĩa (KiB, như du) của các file của gói; gọi du theo lô ~200 file.
+pkg_disk_kb() {
+  local name="$1" f k t
+  tail -n +2 "$DB/installed/$name" 2>/dev/null | {
+    set --
+    t=0
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      set -- "$@" "$APP_PREFIX/$f"
+      if [ $# -ge 200 ]; then k=$(du -ck "$@" 2>/dev/null | tail -n 1 | cut -f1); t=$((t + ${k:-0})); set --; fi
+    done
+    if [ $# -gt 0 ]; then k=$(du -ck "$@" 2>/dev/null | tail -n 1 | cut -f1); t=$((t + ${k:-0})); fi
+    echo "$t"
+  }
+}
+
+# load_idxver / not_upgraded: số gói đã cài có bản mới trong index (không nằm trong danh sách loại), chỉ dùng builtin.
+IDXVER=" "
+load_idxver() {
+  local n v rest
+  IDXVER=" "
+  [ -s "$INDEX" ] || return 0
+  while IFS='|' read -r n v rest; do IDXVER="$IDXVER$n=$v "; done < "$INDEX"
+}
+not_upgraded() {
+  local f name iv n=0 ex=" $* "
+  for f in "$DB"/installed/*; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    case "$ex" in *" $name "*) continue ;; esac
+    IFS= read -r iv < "$f" || true
+    case "$IDXVER" in *" $name=$iv "*) ;; *" $name="*) n=$((n + 1)) ;; esac
+  done
+  echo "$n"
+}
 
 # fetch <tên-tương-đối-hoặc-URL-tuyệt-đối> <file-đích>
 # URL tuyệt đối (cột 3 của index trên GitHub Pages) được tải thẳng; tên tương đối được thử lần lượt trên từng repo.
@@ -220,10 +308,10 @@ plan_install() {
   case " $VISIT " in *" $name "*) return 0 ;; esac
   VISIT="$VISIT $name"
   e=$(entry "$name")
-  [ -n "$e" ] || die "không tìm thấy gói: $name"
+  [ -n "$e" ] || edie "Unable to locate package $name"
   ver=$(field "$e" 2); deps=$(field "$e" 5)
   if [ "$(inst_ver "$name")" = "$ver" ]; then
-    [ "${2:-}" = top ] && echo "$name $ver đã cài."
+    [ "${2:-}" = top ] && echo "$name is already the newest version ($ver)."
     return 0
   fi
   for d in $(echo "$deps" | tr ',' ' '); do
@@ -232,46 +320,110 @@ plan_install() {
   PLAN="$PLAN $name"
 }
 
-# Tải trước các gói trong kế hoạch, song song (tối đa $SPM_JOBS, mặc định 4). Lỗi ở đây bị bỏ qua:
-# install_one sẽ tải lại gói thiếu và báo lỗi cụ thể.
-prefetch() {
-  [ "$#" -gt 1 ] || return 0
-  local name e file fname n jobs
-  jobs=${SPM_JOBS:-4}; n=0
-  echo "Tải trước $# gói (song song, tối đa $jobs) ..."
-  for name in "$@"; do
-    e=$(entry "$name"); file=$(field "$e" 3); fname=$(basename "${file%%\?*}")
-    [ -s "$CACHE/$fname" ] && continue
-    ( QUIET_FETCH=1; fetch_pkg "$file" "$CACHE/$fname" || true ) &
-    n=$((n + 1))
-    if [ "$n" -ge "$jobs" ]; then wait; n=0; fi
+# Tải trước: các gói trong $PLAN chưa có trong cache được tải song song (tối đa $SPM_JOBS, mặc định 4).
+# In "Get:N ..." cho từng gói và "Fetched ..." khi xong, như apt. Trên terminal có dòng trạng thái "% [Working]".
+# Lỗi tải bị bỏ qua ở đây: verify_plan tải lại một lần rồi mới báo "E: Failed to fetch".
+JOB_IDS=""; JOB_FILES=""; JOB_TOTAL=0; JOB_UNK=0
+job_status() {
+  local f got=0 s tot="$JOB_TOTAL" pct
+  for f in $JOB_FILES; do
+    if [ -f "$CACHE/$f.part" ]; then s=$(fsize "$CACHE/$f.part"); else s=$(fsize "$CACHE/$f"); fi
+    got=$((got + s))
   done
+  if [ "$JOB_UNK" = 1 ] || [ "$tot" -le 0 ]; then
+    printf '\r[Working] %s\033[K' "$(hsize "$got")" >&2
+  else
+    pct=$((got * 100 / tot)); if [ "$pct" -gt 100 ]; then pct=100; fi
+    printf '\r%3d%% [Working] %s/%s\033[K' "$pct" "$(hsize "$got")" "$(hsize "$tot")" >&2
+  fi
+}
+wait_jobs() {
+  local i alive
+  [ -n "$JOB_IDS" ] || return 0
+  if [ -t 2 ]; then
+    while :; do
+      alive=0
+      for i in $JOB_IDS; do if [ ! -e "$CACHE/job.$$.$i" ]; then alive=1; fi; done
+      if [ "$alive" = 0 ]; then break; fi
+      job_status
+      sleep 1
+    done
+    printf '\r\033[K' >&2
+  fi
   wait
+  JOB_IDS=""; JOB_FILES=""; JOB_TOTAL=0; JOB_UNK=0
+}
+prefetch() {
+  local name e file fname ver sz base arch line i=0 n=0 jobs t0 t1 el bytes f fetched=""
+  jobs=${SPM_JOBS:-4}
+  t0=$(date +%s)
+  for name in $PLAN; do
+    e=$(entry "$name"); file=$(field "$e" 3); fname=$(basename "${file%%\?*}")
+    if [ -s "$CACHE/$fname" ]; then continue; fi
+    i=$((i + 1))
+    ver=$(field "$e" 2); sz=$(field "$e" 6)
+    case "$file" in */*) base=${file%/*} ;; *) base="repo" ;; esac
+    case "$fname" in *_*_*.deb) arch=${fname%.deb}; arch=" ${arch##*_}" ;; *) arch="" ;; esac
+    line="Get:$i $base $name$arch $ver"
+    if [ -n "$sz" ]; then
+      line="$line [$(hsize "$sz")]"; JOB_TOTAL=$((JOB_TOTAL + sz))
+    else
+      JOB_UNK=1
+    fi
+    echo "$line"
+    JOB_IDS="$JOB_IDS $i"; JOB_FILES="$JOB_FILES $fname"; fetched="$fetched $fname"
+    ( SPM_MAX_TIME=1800; QUIET_FETCH=1; fetch_pkg "$file" "$CACHE/$fname" || true; : > "$CACHE/job.$$.$i" ) &
+    n=$((n + 1))
+    if [ "$n" -ge "$jobs" ]; then wait_jobs; n=0; fi
+  done
+  wait_jobs
+  if [ "$i" -gt 0 ]; then
+    t1=$(date +%s); el=$((t1 - t0)); bytes=0
+    for f in $fetched; do bytes=$((bytes + $(fsize "$CACHE/$f"))); done
+    if [ "$bytes" -gt 0 ]; then
+      line="Fetched $(hsize "$bytes") in $(htime "$el")"
+      if [ "$el" -gt 0 ]; then line="$line ($(hsize $((bytes / el)))/s)"; fi
+      echo "$line"
+    fi
+  fi
+}
+
+# verify_plan: mọi gói trong $PLAN phải có trong cache và đúng sha256 trước khi cài; lỗi thì dừng, chưa đụng tới prefix.
+verify_plan() {
+  local name e file sum fname failed=0
+  for name in $PLAN; do
+    e=$(entry "$name"); file=$(field "$e" 3); sum=$(field "$e" 4); fname=$(basename "${file%%\?*}")
+    if [ ! -s "$CACHE/$fname" ]; then
+      ( SPM_MAX_TIME=1800; QUIET_FETCH=1; fetch_pkg "$file" "$CACHE/$fname" ) || true
+    fi
+    if [ ! -s "$CACHE/$fname" ]; then
+      echo "E: Failed to fetch $file" >&2; failed=1; continue
+    fi
+    if [ -n "$sum" ] && ! echo "$sum  $CACHE/$fname" | sha256sum -c - >/dev/null 2>&1; then
+      rm -f "$CACHE/$fname"; echo "E: Hash Sum mismatch for $fname" >&2; failed=1
+    fi
+  done
+  if [ "$failed" = 1 ]; then edie "Unable to fetch some archives, maybe run spm update or try again?"; fi
 }
 
 install_one() {
   # local: biến dùng chung với vòng lặp gọi hàm này sẽ bị ghi đè nếu không khai báo
-  local name e ver file sum deps cur fname st stage_root tmp f d dst n_total n_done
+  local name e ver file deps cur fname st stage_root tmp f d dst
   name="$1"
   e=$(entry "$name")
-  [ -n "$e" ] || die "không tìm thấy gói: $name"
-  ver=$(field "$e" 2); file=$(field "$e" 3); sum=$(field "$e" 4); deps=$(field "$e" 5)
+  [ -n "$e" ] || edie "Unable to locate package $name"
+  ver=$(field "$e" 2); file=$(field "$e" 3); deps=$(field "$e" 5)
   cur=$(inst_ver "$name")
-  if [ "$cur" = "$ver" ]; then echo "$name $ver đã cài."; return 0; fi
-
   fname=$(basename "${file%%\?*}")
-  if [ -s "$CACHE/$fname" ]; then
-    echo "Dùng bản đã tải $name $ver ..."
-  else
-    echo "Tải $name $ver ($file) ..."
-    fetch_pkg "$file" "$CACHE/$fname" || die "tải thất bại: $file (kiểm tra mạng, repo trong $CONF, và wget có hỗ trợ HTTPS)"
+  [ -s "$CACHE/$fname" ] || edie "Failed to fetch $file"
+  # Các dòng như dpkg: Selecting / (Reading database) / Preparing / Unpacking
+  if [ -z "$cur" ]; then echo "Selecting previously unselected package $name."; fi
+  if [ "${DB_SHOWN:-0}" != 1 ]; then
+    echo "(Reading database ... $(db_count) files and directories currently installed.)"
+    DB_SHOWN=1
   fi
-  bar 40 "$name: kiểm tra"
-  if [ -n "$sum" ]; then
-    echo "$sum  $CACHE/$fname" | sha256sum -c - >/dev/null 2>&1 \
-      || { bar_end; rm -f "$CACHE/$fname"; die "sai checksum: $fname"; }
-  fi
-  bar 55 "$name: giải nén"
+  echo "Preparing to unpack .../$fname ..."
+  if [ -n "$cur" ]; then echo "Unpacking $name ($ver) over ($cur) ..."; else echo "Unpacking $name ($ver) ..."; fi
 
   st="$CACHE/stage.$$"
   rm -rf "$st"; mkdir -p "$st"
@@ -291,27 +443,19 @@ install_one() {
 
   tmp="$DB/new.list.$$"
   (cd "$stage_root" && find . -type f -o -type l | sed 's|^\./||' | sort) > "$tmp"
-  bar 70 "$name: cài file"
 
   # Tạo thư mục một lượt: chỉ gọi mkdir cho thư mục chưa có (kiểm tra bằng builtin [ -d ], không tốn tiến trình).
   (cd "$stage_root" && find . -type d | sed 's|^\./||; /^\.$/d') | while IFS= read -r d; do
     [ -d "$APP_PREFIX/$d" ] || mkdir -p "$APP_PREFIX/$d"
   done
 
-  # Chuyển file: mỗi file chỉ một lần gọi mv (trước đây là dirname + mkdir + rm + mv = 4 tiến trình/file).
-  # mv -f đổi tên đè lên file cũ nên cả file đang chạy cũng thay được. Riêng đích là thư mục hoặc symlink tới thư mục
-  # thì mv sẽ nhét file vào trong đó, nên xoá đích trước (kiểm tra bằng builtin).
-  n_total=$(wc -l < "$tmp"); n_done=0
+  # Chuyển file: mỗi file chỉ một lần gọi mv. mv -f đổi tên đè lên file cũ nên cả file đang chạy cũng thay được.
+  # Riêng đích là thư mục hoặc symlink tới thư mục thì mv sẽ nhét file vào trong đó, nên xoá đích trước (kiểm tra bằng builtin).
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     dst="$APP_PREFIX/$f"
     if [ -L "$dst" ] || [ -d "$dst" ]; then rm -rf "$dst"; fi
     mv -f "$stage_root/$f" "$dst"
-    n_done=$((n_done + 1))
-    # cập nhật thanh mỗi ~50 file để không làm chậm việc cài
-    if [ $((n_done % 50)) -eq 0 ] && [ "$n_total" -gt 0 ]; then
-      bar $((70 + n_done * 29 / n_total)) "$name: cài file $n_done/$n_total"
-    fi
   done < "$tmp"
 
   rm -rf "$st"
@@ -330,14 +474,67 @@ install_one() {
   rm -f "$tmp"
   # Cài xong thì xoá .deb khỏi cache (đặt SPM_KEEP=1 để giữ lại).
   if [ -z "${SPM_KEEP:-}" ]; then rm -f "$CACHE/$fname"; fi
-  bar 100 "$name: xong"; bar_end
-  echo "Đã cài $name $ver vào $APP_PREFIX"
+}
+
+# run_transaction <install|upgrade> [gói yêu cầu...]: $PLAN đã lập. In kế hoạch như apt, tải, cài rồi "Setting up".
+run_transaction() {
+  local mode="$1" n e sz isz file fname ver old new="" upg="" extra="" nnew=0 nupg=0 need=0 total=0 unk=0 add=0 unk2=0
+  shift
+  if [ -z "$PLAN" ]; then
+    echo "0 upgraded, 0 newly installed, 0 to remove and $(not_upgraded) not upgraded."
+    return 0
+  fi
+  for n in $PLAN; do
+    if [ -f "$DB/installed/$n" ]; then upg="$upg $n"; nupg=$((nupg + 1)); else new="$new $n"; nnew=$((nnew + 1)); fi
+    case " $* " in *" $n "*) ;; *) extra="$extra $n" ;; esac
+  done
+  # shellcheck disable=SC2086
+  {
+    if [ "$mode" = install ] && [ -n "$extra" ]; then show_list "The following additional packages will be installed:" $extra; fi
+    if [ -n "$new" ]; then show_list "The following NEW packages will be installed:" $new; fi
+    if [ -n "$upg" ]; then show_list "The following packages will be upgraded:" $upg; fi
+    echo "$nupg upgraded, $nnew newly installed, 0 to remove and $(not_upgraded $PLAN) not upgraded."
+  }
+  # Dung lượng: cần cột 6 (byte của .deb) và 7 (KiB sau khi cài) trong index; index cũ không có thì bỏ qua hai dòng này.
+  for n in $PLAN; do
+    e=$(entry "$n"); file=$(field "$e" 3); sz=$(field "$e" 6); isz=$(field "$e" 7)
+    fname=$(basename "${file%%\?*}")
+    if [ -n "$sz" ]; then
+      total=$((total + sz)); if [ ! -s "$CACHE/$fname" ]; then need=$((need + sz)); fi
+    else
+      unk=1
+    fi
+    if [ -n "$isz" ]; then
+      add=$((add + isz))
+      if [ -f "$DB/installed/$n" ]; then old=$(pkg_disk_kb "$n"); add=$((add - old)); fi
+    else
+      unk2=1
+    fi
+  done
+  if [ "$unk" = 0 ]; then
+    if [ "$need" -eq "$total" ]; then echo "Need to get $(hsize "$need") of archives."
+    else echo "Need to get $(hsize "$need")/$(hsize "$total") of archives."; fi
+  fi
+  if [ "$unk2" = 0 ]; then
+    if [ "$add" -ge 0 ]; then echo "After this operation, $(hsize $((add * 1024))) of additional disk space will be used."
+    else echo "After this operation, $(hsize $((-add * 1024))) disk space will be freed."; fi
+  fi
+  prefetch
+  verify_plan
+  DB_SHOWN=0
+  for n in $PLAN; do install_one "$n"; done
+  for n in $PLAN; do
+    IFS= read -r ver < "$DB/installed/$n" || true
+    echo "Setting up $n ($ver) ..."
+  done
 }
 
 # install_packages <gói...>: lập kế hoạch (phụ thuộc trước), tải trước song song, rồi cài lần lượt.
 install_packages() {
   local p n newdeps=""
+  apt_head
   PLAN=""; VISIT=""
+  load_idxver
   for p in "$@"; do plan_install "$p" top; done
   # Gói được kéo vào làm phụ thuộc (chưa cài trước đó, không do người dùng gõ tên) -> đánh dấu "cài tự động"
   # ($DB/auto/<gói>) để spm autoremove biết đường gỡ khi không còn ai cần.
@@ -346,9 +543,7 @@ install_packages() {
     case " $* " in *" $n "*) continue ;; esac
     newdeps="$newdeps $n"
   done
-  # shellcheck disable=SC2086
-  prefetch $PLAN
-  for n in $PLAN; do install_one "$n"; done
+  run_transaction install "$@"
   # Gói người dùng gõ tên = "cài chủ động": spm remove gói khác sẽ không tự gỡ nó như một phụ thuộc.
   for p in "$@"; do
     if [ -f "$DB/installed/$p" ]; then : > "$DB/manual/$p"; rm -f "$DB/auto/$p"; fi
@@ -419,8 +614,10 @@ plan_remove() {
 }
 
 remove_one() {
-  local name="$1" f
+  local name="$1" f ver=""
   [ -f "$DB/installed/$name" ] || die "$name chưa được cài"
+  IFS= read -r ver < "$DB/installed/$name" || true
+  echo "Removing $name ($ver) ..."
   # Xoá file theo lô ~200 file mỗi lần gọi rm (trước đây một tiến trình rm cho mỗi file: ffmpeg có hàng nghìn file).
   tail -n +2 "$DB/installed/$name" | {
     set --
@@ -432,31 +629,43 @@ remove_one() {
     if [ $# -gt 0 ]; then rm -f "$@"; fi
   }
   rm -f "$DB/installed/$name" "$DB/deps/$name" "$DB/manual/$name" "$DB/auto/$name"
-  echo "Đã gỡ $name."
 }
 
 # remove_packages <gói...>: gỡ các gói và các phụ thuộc không còn ai cần (trừ khi KEEP_DEPS=1).
 remove_packages() {
-  local p o d n=0 extra=""
-  plan_remove "$@"
-  for p in $REMOVE_SET; do
-    case " $* " in *" $p "*) ;; *) extra="$extra $p" ;; esac
+  local p o d n=0 req="" kb=0 k
+  apt_head
+  load_idxver
+  for p in "$@"; do
+    if [ -f "$DB/installed/$p" ]; then req="$req $p"; else echo "Package '$p' is not installed, so not removed"; fi
   done
-  if [ -n "$extra" ]; then echo "Gỡ kèm các gói không còn ai cần:$extra"; fi
+  if [ -z "$req" ]; then
+    echo "0 upgraded, 0 newly installed, 0 to remove and $(not_upgraded) not upgraded."
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  plan_remove $req
   # Cảnh báo gói còn lại đang phụ thuộc vào thứ sắp gỡ (hành vi cũ vẫn cho gỡ).
   while read -r o d; do
     case " $REMOVE_SET " in *" $o "*) continue ;; esac
-    case " $* " in *" $d "*) echo "spm: cảnh báo: $o phụ thuộc $d (có thể không chạy được sau khi gỡ)" >&2 ;; esac
+    case " $req " in *" $d "*) echo "W: $o depends on $d and may stop working after it is removed" >&2 ;; esac
   done < "$EDGES"
-  for p in $REMOVE_SET; do remove_one "$p"; n=$((n + 1)); done
-  echo "Đã gỡ $n gói."
+  # shellcheck disable=SC2086
+  show_list "The following packages will be REMOVED:" $REMOVE_SET
+  for p in $REMOVE_SET; do n=$((n + 1)); k=$(pkg_disk_kb "$p"); kb=$((kb + k)); done
+  echo "0 upgraded, 0 newly installed, $n to remove and $(not_upgraded $REMOVE_SET) not upgraded."
+  echo "After this operation, $(hsize $((kb * 1024))) disk space will be freed."
+  echo "(Reading database ... $(db_count) files and directories currently installed.)"
+  for p in $REMOVE_SET; do remove_one "$p"; done
 }
 
 # autoremove_packages <dry>: gỡ các gói "cài tự động" (chỉ được kéo vào làm phụ thuộc, có $DB/auto/<gói>) mà không còn
 # gói nào cần. Gói cài chủ động (manual), gói kèm APK và gói cài bằng bản spm cũ (không có dấu auto) không bao giờ bị gỡ.
 # dry=1 (spm autoremove -n): chỉ in danh sách, không gỡ.
 autoremove_packages() {
-  local dry="${1:-0}" f p o d keep changed n=0
+  local dry="${1:-0}" f p o d keep changed n=0 kb=0 k ver
+  apt_head
+  load_idxver
   load_edges
   keep=" "
   for f in "$DB"/installed/*; do
@@ -482,32 +691,38 @@ autoremove_packages() {
     p=${f##*/}
     case "$keep" in *" $p "*) ;; *) REMOVE_SET="$REMOVE_SET $p" ;; esac
   done
-  if [ -z "$REMOVE_SET" ]; then echo "Không có gói nào cần gỡ."; return 0; fi
-  echo "Các gói không còn ai cần:$REMOVE_SET"
-  if [ "$dry" = 1 ]; then echo "(chạy thử -n: chưa gỡ gì)"; return 0; fi
-  for p in $REMOVE_SET; do remove_one "$p"; n=$((n + 1)); done
-  echo "Đã gỡ $n gói."
+  if [ -z "$REMOVE_SET" ]; then
+    echo "0 upgraded, 0 newly installed, 0 to remove and $(not_upgraded) not upgraded."
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  show_list "The following packages will be REMOVED:" $REMOVE_SET
+  for p in $REMOVE_SET; do n=$((n + 1)); k=$(pkg_disk_kb "$p"); kb=$((kb + k)); done
+  echo "0 upgraded, 0 newly installed, $n to remove and $(not_upgraded $REMOVE_SET) not upgraded."
+  echo "After this operation, $(hsize $((kb * 1024))) disk space will be freed."
+  if [ "$dry" = 1 ]; then
+    # như apt -s: "Remv <gói> [<phiên bản>]", không gỡ gì
+    for p in $REMOVE_SET; do IFS= read -r ver < "$DB/installed/$p" || true; echo "Remv $p [$ver]"; done
+    return 0
+  fi
+  echo "(Reading database ... $(db_count) files and directories currently installed.)"
+  for p in $REMOVE_SET; do remove_one "$p"; done
 }
 
 upgrade_all() {
-  local f name e n
+  local f name iv
+  apt_head
+  echo "Calculating upgrade... Done"
   PLAN=""; VISIT=""
+  load_idxver
   for f in "$DB"/installed/*; do
     [ -f "$f" ] || continue
-    name=$(basename "$f")
-    e=$(entry "$name")
-    [ -n "$e" ] || continue
-    [ "$(head -n 1 "$f")" = "$(field "$e" 2)" ] && continue
+    name=${f##*/}
+    IFS= read -r iv < "$f" || true
+    case "$IDXVER" in *" $name=$iv "*) continue ;; *" $name="*) ;; *) continue ;; esac
     plan_install "$name"
   done
-  # shellcheck disable=SC2086
-  prefetch $PLAN
-  n=0
-  for name in $PLAN; do
-    install_one "$name"
-    n=$((n+1))
-  done
-  echo "Đã nâng cấp $n gói."
+  run_transaction upgrade
 }
 
 # Dọn rác của lần chạy trước bị kill: stage.*, deb_work.*, new.list.* (bỏ qua của spm khác còn đang chạy) và

@@ -41,5 +41,5 @@ ex="$T/ex"; mkdir -p "$ex"; ar p "$deb" data.tar.gz | tar -xz -C "$ex"
 strings "$ex$PFX/bin/hello" | grep -q "$PFX/etc/hello.conf" || fail "patch @SCRATCH_PREFIX@ không áp dụng"
 mkdir -p "$T/idx-in"; cp "$T/out/"*.deb "$T/idx-in/"
 python3 "$ROOT/scripts/make-spm-index.py" "$T/idx-in" "$T/site" "https://example.invalid/dl" >/dev/null
-grep -q '^hello|1.0-2|https://example.invalid/dl/hello_1.0-2_host.deb|[0-9a-f]\{64\}|libgreet$' "$T/site/host/index" || fail "index sai: $(cat "$T/site/host/index")"
+grep -q '^hello|1.0-2|https://example.invalid/dl/hello_1.0-2_host.deb|[0-9a-f]\{64\}|libgreet|[0-9]\{1,\}|[0-9]*$' "$T/site/host/index" || fail "index sai: $(cat "$T/site/host/index")"
 echo "SELFTEST OK"
