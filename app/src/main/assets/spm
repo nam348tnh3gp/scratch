@@ -9,14 +9,14 @@ LOCAL_REPO="$APP_PREFIX/var/repo"
 DB="$APP_PREFIX/var/lib/spm"
 CACHE="$APP_PREFIX/var/cache/spm"
 INDEX="$DB/index"
-mkdir -p "$DB/installed" "$DB/deps" "$DB/manual" "$CACHE"
+mkdir -p "$DB/installed" "$DB/deps" "$DB/manual" "$DB/auto" "$CACHE"
 
 # Dọn thư mục tạm của chính tiến trình này khi thoát (kể cả die/Ctrl+C). Nếu thoát lỗi đúng lúc giải nén thì xoá luôn
 # file .deb đang xử lý (có thể hỏng/cắt cụt) để lần sau tải lại thay vì giải nén lại file hỏng.
 CUR_DEB=""
 on_exit() {
   rc=$?
-  rm -rf "$CACHE/stage.$$" "$CACHE/deb_work.$$" "$DB/new.list.$$"
+  rm -rf "$CACHE/stage.$$" "$CACHE/deb_work.$$" "$DB/new.list.$$" "$CACHE/edges.$$"
   if [ "$rc" -ne 0 ] && [ -n "$CUR_DEB" ]; then rm -f "$CUR_DEB"; fi
 }
 trap on_exit EXIT
@@ -336,27 +336,53 @@ install_one() {
 
 # install_packages <gói...>: lập kế hoạch (phụ thuộc trước), tải trước song song, rồi cài lần lượt.
 install_packages() {
-  local p n
+  local p n newdeps=""
   PLAN=""; VISIT=""
   for p in "$@"; do plan_install "$p" top; done
+  # Gói được kéo vào làm phụ thuộc (chưa cài trước đó, không do người dùng gõ tên) -> đánh dấu "cài tự động"
+  # ($DB/auto/<gói>) để spm autoremove biết đường gỡ khi không còn ai cần.
+  for n in $PLAN; do
+    if [ -f "$DB/installed/$n" ]; then continue; fi
+    case " $* " in *" $n "*) continue ;; esac
+    newdeps="$newdeps $n"
+  done
   # shellcheck disable=SC2086
   prefetch $PLAN
   for n in $PLAN; do install_one "$n"; done
   # Gói người dùng gõ tên = "cài chủ động": spm remove gói khác sẽ không tự gỡ nó như một phụ thuộc.
   for p in "$@"; do
-    if [ -f "$DB/installed/$p" ]; then : > "$DB/manual/$p"; fi
+    if [ -f "$DB/installed/$p" ]; then : > "$DB/manual/$p"; rm -f "$DB/auto/$p"; fi
+  done
+  for n in $newdeps; do
+    if [ -f "$DB/installed/$n" ] && [ ! -f "$DB/manual/$n" ]; then : > "$DB/auto/$n"; fi
   done
 }
 
-# deps_of <gói đã cài>: phụ thuộc đã ghi lúc cài; gói cài bằng bản spm cũ (chưa ghi) thì lấy từ index hiện tại.
-deps_of() {
-  local r=""
-  if [ -f "$DB/deps/$1" ]; then
-    r=$(cat "$DB/deps/$1")
-  elif [ -s "$INDEX" ]; then
-    r=$(field "$(entry "$1")" 5)
-  fi
-  echo "$r" | tr ',' ' ' | tr -s ' '
+# load_edges: ghi $EDGES (một lần cho mỗi lần chạy) các dòng "<gói> <phụ thuộc>" của mọi gói đã cài.
+# Phụ thuộc lấy từ $DB/deps/<gói> (ghi lúc cài); gói cài bằng bản spm cũ hoặc kèm APK (chưa có file này) thì lấy từ index.
+# Chỉ dùng lệnh builtin của shell (read, echo, case) nên không tốn tiến trình nào cho mỗi gói/cạnh: trước đây mỗi lần
+# hỏi "gói X cần gì" là cat + echo | tr | tr, nhân với (số phụ thuộc x số gói đã cài x số vòng lặp) -> hàng nghìn tiến trình.
+EDGES=""
+load_edges() {
+  local f name r d old_ifs
+  EDGES="$CACHE/edges.$$"
+  old_ifs=$IFS
+  {
+    for f in "$DB"/installed/*; do
+      [ -f "$f" ] || continue
+      name=${f##*/}
+      r=""
+      if [ -f "$DB/deps/$name" ]; then
+        IFS= read -r r < "$DB/deps/$name" || true
+      elif [ -s "$INDEX" ]; then
+        r=$(field "$(entry "$name")" 5)
+      fi
+      IFS=', '
+      for d in $r; do echo "$name $d"; done
+      IFS=$old_ifs
+    done
+  } > "$EDGES"
+  IFS=$old_ifs
 }
 
 # plan_remove <gói...>: đặt REMOVE_SET = các gói được yêu cầu + mọi phụ thuộc (đệ quy) mà
@@ -365,58 +391,100 @@ deps_of() {
 # KEEP_DEPS=1 (spm remove -k): chỉ gỡ đúng các gói được yêu cầu.
 REMOVE_SET=""
 plan_remove() {
-  local p d f other needed changed
+  local p o d needed changed
   REMOVE_SET=""
   for p in "$@"; do
     [ -f "$DB/installed/$p" ] || die "$p chưa được cài"
     case " $REMOVE_SET " in *" $p "*) ;; *) REMOVE_SET="$REMOVE_SET $p" ;; esac
   done
-  [ "${KEEP_DEPS:-0}" = 1 ] && return 0
+  load_edges
+  if [ "${KEEP_DEPS:-0}" = 1 ]; then return 0; fi
   changed=1
   while [ "$changed" = 1 ]; do
     changed=0
-    for p in $REMOVE_SET; do
-      for d in $(deps_of "$p"); do
-        [ -f "$DB/installed/$d" ] || continue
-        case " $REMOVE_SET " in *" $d "*) continue ;; esac
-        [ -f "$DB/manual/$d" ] && continue
-        needed=0
-        for f in "$DB"/installed/*; do
-          [ -f "$f" ] || continue
-          other=$(basename "$f")
-          case " $REMOVE_SET " in *" $other "*) continue ;; esac
-          case " $(deps_of "$other") " in *" $d "*) needed=1; break ;; esac
-        done
-        if [ "$needed" = 0 ]; then REMOVE_SET="$REMOVE_SET $d"; changed=1; fi
-      done
-    done
+    # needed: các gói sẽ còn lại vẫn cần những phụ thuộc nào (một lượt qua các cạnh)
+    needed=" "
+    while read -r o d; do
+      case " $REMOVE_SET " in *" $o "*) ;; *) needed="$needed$d " ;; esac
+    done < "$EDGES"
+    while read -r o d; do
+      case " $REMOVE_SET " in *" $o "*) ;; *) continue ;; esac
+      [ -f "$DB/installed/$d" ] || continue
+      case " $REMOVE_SET " in *" $d "*) continue ;; esac
+      [ -f "$DB/manual/$d" ] && continue
+      case "$needed" in *" $d "*) continue ;; esac
+      REMOVE_SET="$REMOVE_SET $d"; changed=1
+    done < "$EDGES"
   done
 }
 
 remove_one() {
-  [ -f "$DB/installed/$1" ] || die "$1 chưa được cài"
-  tail -n +2 "$DB/installed/$1" | while IFS= read -r f; do rm -f "$APP_PREFIX/$f"; done
-  rm -f "$DB/installed/$1" "$DB/deps/$1" "$DB/manual/$1"
-  echo "Đã gỡ $1."
+  local name="$1" f
+  [ -f "$DB/installed/$name" ] || die "$name chưa được cài"
+  # Xoá file theo lô ~200 file mỗi lần gọi rm (trước đây một tiến trình rm cho mỗi file: ffmpeg có hàng nghìn file).
+  tail -n +2 "$DB/installed/$name" | {
+    set --
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      set -- "$@" "$APP_PREFIX/$f"
+      if [ $# -ge 200 ]; then rm -f "$@"; set --; fi
+    done
+    if [ $# -gt 0 ]; then rm -f "$@"; fi
+  }
+  rm -f "$DB/installed/$name" "$DB/deps/$name" "$DB/manual/$name" "$DB/auto/$name"
+  echo "Đã gỡ $name."
 }
 
 # remove_packages <gói...>: gỡ các gói và các phụ thuộc không còn ai cần (trừ khi KEEP_DEPS=1).
 remove_packages() {
-  local p f other n=0 extra=""
+  local p o d n=0 extra=""
   plan_remove "$@"
   for p in $REMOVE_SET; do
     case " $* " in *" $p "*) ;; *) extra="$extra $p" ;; esac
   done
   if [ -n "$extra" ]; then echo "Gỡ kèm các gói không còn ai cần:$extra"; fi
   # Cảnh báo gói còn lại đang phụ thuộc vào thứ sắp gỡ (hành vi cũ vẫn cho gỡ).
-  for p in "$@"; do
-    for f in "$DB"/installed/*; do
-      [ -f "$f" ] || continue
-      other=$(basename "$f")
-      case " $REMOVE_SET " in *" $other "*) continue ;; esac
-      case " $(deps_of "$other") " in *" $p "*) echo "spm: cảnh báo: $other phụ thuộc $p (có thể không chạy được sau khi gỡ)" >&2 ;; esac
-    done
+  while read -r o d; do
+    case " $REMOVE_SET " in *" $o "*) continue ;; esac
+    case " $* " in *" $d "*) echo "spm: cảnh báo: $o phụ thuộc $d (có thể không chạy được sau khi gỡ)" >&2 ;; esac
+  done < "$EDGES"
+  for p in $REMOVE_SET; do remove_one "$p"; n=$((n + 1)); done
+  echo "Đã gỡ $n gói."
+}
+
+# autoremove_packages <dry>: gỡ các gói "cài tự động" (chỉ được kéo vào làm phụ thuộc, có $DB/auto/<gói>) mà không còn
+# gói nào cần. Gói cài chủ động (manual), gói kèm APK và gói cài bằng bản spm cũ (không có dấu auto) không bao giờ bị gỡ.
+# dry=1 (spm autoremove -n): chỉ in danh sách, không gỡ.
+autoremove_packages() {
+  local dry="${1:-0}" f p o d keep changed n=0
+  load_edges
+  keep=" "
+  for f in "$DB"/installed/*; do
+    [ -f "$f" ] || continue
+    p=${f##*/}
+    if [ -f "$DB/auto/$p" ] && [ ! -f "$DB/manual/$p" ]; then continue; fi
+    keep="$keep$p "
   done
+  # Mọi thứ mà gói được giữ cần (đệ quy) cũng được giữ.
+  changed=1
+  while [ "$changed" = 1 ]; do
+    changed=0
+    while read -r o d; do
+      case "$keep" in *" $o "*) ;; *) continue ;; esac
+      [ -f "$DB/installed/$d" ] || continue
+      case "$keep" in *" $d "*) continue ;; esac
+      keep="$keep$d "; changed=1
+    done < "$EDGES"
+  done
+  REMOVE_SET=""
+  for f in "$DB"/installed/*; do
+    [ -f "$f" ] || continue
+    p=${f##*/}
+    case "$keep" in *" $p "*) ;; *) REMOVE_SET="$REMOVE_SET $p" ;; esac
+  done
+  if [ -z "$REMOVE_SET" ]; then echo "Không có gói nào cần gỡ."; return 0; fi
+  echo "Các gói không còn ai cần:$REMOVE_SET"
+  if [ "$dry" = 1 ]; then echo "(chạy thử -n: chưa gỡ gì)"; return 0; fi
   for p in $REMOVE_SET; do remove_one "$p"; n=$((n + 1)); done
   echo "Đã gỡ $n gói."
 }
@@ -446,7 +514,7 @@ upgrade_all() {
 # file .part bỏ dở quá 1 ngày.
 cleanup_stale() {
   local d p
-  for d in "$CACHE"/stage.* "$CACHE"/deb_work.* "$DB"/new.list.*; do
+  for d in "$CACHE"/stage.* "$CACHE"/deb_work.* "$CACHE"/edges.* "$DB"/new.list.*; do
     [ -e "$d" ] || continue
     p=${d##*.}
     if kill -0 "$p" 2>/dev/null; then continue; fi
@@ -466,8 +534,9 @@ clean_cache() {
 }
 
 usage() {
-  echo "Dùng: spm update | upgrade | up | install <gói...> | remove [-k] <gói...> | list | search <từ khoá> | clean"
+  echo "Dùng: spm update | upgrade | up | install <gói...> | remove [-k] <gói...> | autoremove [-n] | list | search <từ khoá> | clean"
   echo "  remove: gỡ gói cùng các gói kéo theo mà không còn gói nào khác cần; -k chỉ gỡ đúng gói đã nêu"
+  echo "  autoremove (auto-remove): gỡ các gói cài tự động mà không còn ai cần; -n chỉ liệt kê, không gỡ"
   exit 1
 }
 
@@ -486,6 +555,12 @@ case "$cmd" in
            done
            [ $# -gt 0 ] || usage
            remove_packages "$@" ;;
+  autoremove|auto-remove)
+           dry=0
+           while [ $# -gt 0 ]; do
+             case "$1" in -n|--dry-run) dry=1; shift ;; *) usage ;; esac
+           done
+           autoremove_packages "$dry" ;;
   list)    for f in "$DB"/installed/*; do
              if [ -f "$f" ]; then echo "$(basename "$f") $(head -n 1 "$f")"; fi
            done ;;

@@ -55,3 +55,9 @@ và không do người dùng tự cài. Ví dụ `spm remove ffmpeg` gỡ ffmpeg
 - Gói gõ tên khi `spm install` được đánh dấu "tự cài" (`var/lib/spm/manual/<gói>`) và không bị gỡ kèm; gói chỉ được kéo vào làm phụ thuộc thì có thể.
 - Phụ thuộc lúc cài được ghi ở `var/lib/spm/deps/<gói>`; gói cài từ bản spm cũ (chưa có file này) lấy phụ thuộc từ index hiện tại và coi như chưa đánh dấu "tự cài".
 - `spm remove -k <gói>` chỉ gỡ đúng gói đã nêu. Nếu gói khác còn phụ thuộc vào gói bị gỡ, spm in cảnh báo nhưng vẫn gỡ.
+- `spm autoremove` (hoặc `spm auto-remove`) gỡ các gói "cài tự động" mà không còn gói nào cần; `-n` chỉ liệt kê, không gỡ.
+  Gói chỉ được kéo vào làm phụ thuộc khi `spm install` được đánh dấu `var/lib/spm/auto/<gói>`. Chỉ những gói có dấu này mới bị
+  `autoremove` gỡ: gói cài chủ động (`manual/`), gói kèm APK (bash, readline, ncurses...) và gói cài bằng bản spm cũ không bao giờ bị đụng tới.
+  Gõ tên một gói đã ở dạng tự động (`spm install <gói>`) sẽ chuyển nó thành cài chủ động.
+- Tốc độ gỡ: danh sách phụ thuộc đọc một lần vào `var/cache/spm/edges.<pid>` bằng lệnh builtin, và file được xoá theo lô ~200 file mỗi lần gọi `rm`,
+  nên `spm remove` không còn tốn một tiến trình cho mỗi file/cạnh phụ thuộc (gói lớn như ffmpeg có hàng nghìn file).
