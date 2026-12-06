@@ -48,3 +48,10 @@ repo do người dùng tự đặt được giữ nguyên):
 - `spm install`: cột 3 của index là URL tuyệt đối (Pages -> Release) thì tải thẳng, là tên file thì ghép với từng repo.
   Hỗ trợ `.deb` (dpkg-deb, hoặc `ar x`, hoặc đọc header ar bằng shell + `tail/head`) và `.tar.gz`. Phụ thuộc được cài trước.
 - Cần `wget` (hoặc `curl`) hỗ trợ HTTPS, và `unxz`/`xz` cho `.deb` nén xz.
+
+## Gỡ gói và các gói kéo theo
+`spm remove <gói...>` gỡ gói và cả các gói nó kéo theo (phụ thuộc, đệ quy) nếu không còn gói nào khác cần chúng
+và không do người dùng tự cài. Ví dụ `spm remove ffmpeg` gỡ ffmpeg cùng libx264, libvpx... nhưng giữ `openssl` nếu `curl` còn cần.
+- Gói gõ tên khi `spm install` được đánh dấu "tự cài" (`var/lib/spm/manual/<gói>`) và không bị gỡ kèm; gói chỉ được kéo vào làm phụ thuộc thì có thể.
+- Phụ thuộc lúc cài được ghi ở `var/lib/spm/deps/<gói>`; gói cài từ bản spm cũ (chưa có file này) lấy phụ thuộc từ index hiện tại và coi như chưa đánh dấu "tự cài".
+- `spm remove -k <gói>` chỉ gỡ đúng gói đã nêu. Nếu gói khác còn phụ thuộc vào gói bị gỡ, spm in cảnh báo nhưng vẫn gỡ.
