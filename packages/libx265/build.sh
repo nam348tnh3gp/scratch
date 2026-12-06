@@ -34,7 +34,7 @@ _x265_cmake() {   # _x265_cmake <thư-mục-build> [đối số...]
 
 pkg_configure() {
   case "$ARCH" in
-    arm|i686) _x265_cmake "$BUILD_DIR" -DENABLE_ASSEMBLY=OFF; return ;;
+    arm|i686) _x265_cmake "$BUILD_DIR" -DENABLE_ASSEMBLY=OFF -DENABLE_SHARED=ON; return ;;
   esac
   _x265_cmake "$BUILD_DIR/10bit" -DENABLE_CLI=OFF -DENABLE_SHARED=OFF -DEXPORT_C_API=OFF -DHIGH_BIT_DEPTH=ON
   _x265_cmake "$BUILD_DIR/12bit" -DENABLE_CLI=OFF -DENABLE_SHARED=OFF -DEXPORT_C_API=OFF -DHIGH_BIT_DEPTH=ON -DMAIN12=ON

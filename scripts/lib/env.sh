@@ -121,6 +121,17 @@ setup_arch() {
     # Giữ RUNPATH để tìm thư viện trong prefix và căn trang 16 KB.
     LDFLAGS="$LDFLAGS -Wl,-rpath=$SCRATCH_PREFIX/lib -Wl,-z,max-page-size=16384"
   fi
+  # aarch64: clang sinh lời gọi "outline atomics" (__aarch64_ldadd4_acq_rel, __aarch64_cas*...) nằm trong libclang_rt.builtins.
+  # Khi libtool liên kết thư viện C++ (libzmq, libzimg...) nó bỏ builtins khỏi dòng liên kết, nên .so thiếu các hàm này và ffmpeg
+  # báo "cannot locate symbol __aarch64_ldadd4_acq_rel". Như libzmq của Termux (LDFLAGS+=$($CC -print-libgcc-file-name)) nhưng áp cho mọi gói.
+  if [ "$ARCH" = aarch64 ]; then
+    local _rt
+    if _rt=$("$CC" -print-libgcc-file-name 2>/dev/null) && [ -f "$_rt" ]; then
+      LDFLAGS="$LDFLAGS $_rt"
+    else
+      warn "không tìm thấy libclang_rt.builtins cho aarch64 ($_rt): thư viện C++ dựng bằng libtool có thể thiếu __aarch64_* lúc chạy"
+    fi
+  fi
   PKG_CONFIG_LIBDIR="$DEPROOT/lib/pkgconfig:$DEPROOT/share/pkgconfig"
   PKG_CONFIG_SYSROOT_DIR="$DEPS_DIR/$ARCH"
 
