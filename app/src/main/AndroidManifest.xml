@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dịch vụ nền + wake lock như Termux (thông báo "Scratch - N sessions": Exit / Acquire wakelock). targetSdk 28 nên FOREGROUND_SERVICE là quyền thường. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- scratch-setup-storage: ~/storage -> bộ nhớ chung (như termux-setup-storage). targetSdk 28 nên dùng quyền kiểu cũ. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -22,6 +26,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".ScratchService"
+            android:exported="false" />
         <!-- Mở bằng `am start` từ lệnh scratch-setup-storage: xin quyền rồi tạo ~/storage -->
         <activity
             android:name=".StorageSetupActivity"

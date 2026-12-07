@@ -636,6 +636,8 @@ class MainActivity : AppCompatActivity() {
     private fun buildMainUi() {
         loadTextSize()
         startRequestWatcher()
+        // Nút "Exit" trên thông báo: đóng app (onDestroy sẽ kết thúc các shell và tắt dịch vụ nền).
+        ScratchService.exitHandler = { runOnUiThread { finishAndRemoveTask() } }
         // ---- Vùng terminal ----
         terminalView = TerminalView(this, null).apply {
             setTerminalViewClient(viewClient)
@@ -938,6 +940,7 @@ exit 1
         tabs.add(tab)
         tabStrip.addView(button)
         selectTab(tab)
+        notifySessions()
     }
 
     private fun selectTab(tab: Tab) {
@@ -970,6 +973,7 @@ exit 1
         tab.session.finishIfRunning()
         tabs.removeAt(idx)
         tabStrip.removeView(tab.button)
+        notifySessions()
         if (tabs.isEmpty()) {
             // Luôn giữ ít nhất một phiên.
             current = null
@@ -977,6 +981,11 @@ exit 1
         } else if (current === tab) {
             selectTab(tabs[minOf(idx, tabs.size - 1)])
         }
+    }
+
+    /** Cập nhật thông báo "Scratch - N sessions" (và bật dịch vụ nền ở lần gọi đầu). */
+    private fun notifySessions() {
+        ScratchService.update(this, tabs.size)
     }
 
     @Volatile private var fg = false
@@ -991,9 +1000,11 @@ exit 1
 
     override fun onDestroy() {
         super.onDestroy()
+        ScratchService.exitHandler = null
         amServer?.stop(); amServer = null
         tabs.forEach { it.session.finishIfRunning() }
         tabs.clear()
+        ScratchService.stop(this)
     }
 
     companion object {
