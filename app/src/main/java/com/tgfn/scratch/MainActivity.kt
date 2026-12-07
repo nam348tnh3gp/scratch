@@ -42,7 +42,6 @@ class MainActivity : AppCompatActivity() {
 
     private val tabs = mutableListOf<Tab>()
     private var current: Tab? = null
-    private var nextId = 1
     private var abi = "arm64-v8a"
 
     private lateinit var terminalView: TerminalView
@@ -765,7 +764,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
 
-        addSession()
+        restoreOrCreateSessions()
         terminalView.post { showKeyboard() }
     }
 
@@ -904,7 +903,7 @@ exit 1
             Toast.makeText(this, "Tối đa $MAX_SESSIONS phiên", Toast.LENGTH_SHORT).show()
             return
         }
-        val id = nextId++
+        val id = SessionStore.nextId++
 
         // Shell tương tác (mksh của Android) chạy trên PTY thật; ENV trỏ tới ~/.mkshrc.
         val shellPath = loginShell()
@@ -917,8 +916,17 @@ exit 1
             sessionClient
         )
 
+        val label = "${File(shellPath).name} $id"
+        SessionStore.entries.add(SessionStore.Entry(id, label, session))
+        val tab = attachTab(id, label, session)
+        selectTab(tab)
+        notifySessions()
+    }
+
+    /** Tạo nút tab cho một phiên (mới tạo hoặc khôi phục từ [SessionStore]) và thêm vào thanh tab. */
+    private fun attachTab(id: Int, label: String, session: TerminalSession): Tab {
         val button = Button(this).apply {
-            text = "${File(shellPath).name} $id"
+            text = label
             textSize = 12f
             isAllCaps = false
             isFocusable = false
@@ -929,22 +937,39 @@ exit 1
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { rightMargin = 6 }
         }
-
         val tab = Tab(id, session, button)
         button.setOnClickListener { selectTab(tab) }
         button.setOnLongClickListener {
             confirmClose(tab)
             true
         }
-
         tabs.add(tab)
         tabStrip.addView(button)
-        selectTab(tab)
+        return tab
+    }
+
+    /**
+     * Mở lại app khi các phiên vẫn đang chạy (dịch vụ nền giữ tiến trình sau khi app bị vuốt khỏi gần đây): gắn lại
+     * từng phiên vào giao diện mới, giống Termux. Chưa có phiên nào thì tạo phiên đầu tiên.
+     */
+    private fun restoreOrCreateSessions() {
+        val saved = SessionStore.entries.toList()
+        if (saved.isEmpty()) {
+            addSession()
+            return
+        }
+        for (entry in saved) {
+            entry.session.updateTerminalSessionClient(sessionClient)
+            val tab = attachTab(entry.id, entry.label, entry.session)
+            if (!entry.session.isRunning) tab.button.text = "sh ${entry.id} ✓"
+        }
+        selectTab(tabs.firstOrNull { it.id == SessionStore.currentId } ?: tabs.last())
         notifySessions()
     }
 
     private fun selectTab(tab: Tab) {
         current = tab
+        SessionStore.currentId = tab.id
         // Tiến trình của phiên bắt đầu khi view biết kích thước (attachSession -> updateSize).
         terminalView.attachSession(tab.session)
         terminalView.onScreenUpdated()
@@ -972,6 +997,7 @@ exit 1
         if (idx < 0) return
         tab.session.finishIfRunning()
         tabs.removeAt(idx)
+        SessionStore.entries.removeAll { it.session === tab.session }
         tabStrip.removeView(tab.button)
         notifySessions()
         if (tabs.isEmpty()) {
@@ -1002,9 +1028,16 @@ exit 1
         super.onDestroy()
         ScratchService.exitHandler = null
         amServer?.stop(); amServer = null
-        tabs.forEach { it.session.finishIfRunning() }
+        if (ScratchService.isRunning) {
+            // Như Termux: vuốt app khỏi danh sách gần đây hay bấm Back chỉ đóng giao diện. Các shell và wake lock vẫn chạy
+            // (dịch vụ nền giữ tiến trình); mở lại app là thấy đủ các tab. Muốn dừng hẳn thì dùng nút Exit trên thông báo.
+            SessionStore.currentId = current?.id ?: SessionStore.currentId
+            SessionStore.entries.forEach { it.session.updateTerminalSessionClient(SessionStore.headlessClient) }
+        } else {
+            // Không có dịch vụ nền giữ tiến trình: như trước đây, đóng hết shell.
+            SessionStore.killAll()
+        }
         tabs.clear()
-        ScratchService.stop(this)
     }
 
     companion object {

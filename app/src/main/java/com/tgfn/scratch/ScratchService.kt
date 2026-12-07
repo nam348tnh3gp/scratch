@@ -31,6 +31,7 @@ class ScratchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createChannel()
         // Phải gọi startForeground sớm (trong 5 giây sau startForegroundService).
         startForeground(NOTIFICATION_ID, buildNotification())
@@ -52,6 +53,7 @@ class ScratchService : Service() {
 
     override fun onDestroy() {
         releaseWakeLock()
+        isRunning = false
         super.onDestroy()
     }
 
@@ -149,7 +151,8 @@ class ScratchService : Service() {
 
     private fun exitAll() {
         releaseWakeLock()
-        // MainActivity đóng toàn bộ phiên (onDestroy kết thúc các shell) rồi tự đóng.
+        // Kết thúc mọi shell (kể cả khi app đã bị vuốt khỏi gần đây và chỉ còn dịch vụ), rồi đóng giao diện nếu đang mở.
+        SessionStore.killAll()
         exitHandler?.invoke()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -165,6 +168,10 @@ class ScratchService : Service() {
         const val ACTION_WAKELOCK_ACQUIRE = "com.tgfn.scratch.action.WAKELOCK_ACQUIRE"
         const val ACTION_WAKELOCK_RELEASE = "com.tgfn.scratch.action.WAKELOCK_RELEASE"
         private const val EXTRA_SESSIONS = "sessions"
+
+        /** Dịch vụ nền đang chạy (giữ tiến trình sống); MainActivity dựa vào đây để quyết định giữ hay đóng các phiên. */
+        @Volatile var isRunning = false
+            private set
 
         /** Do MainActivity đặt khi đang chạy (gọi trên luồng chính) và xoá trong onDestroy. */
         @Volatile var exitHandler: (() -> Unit)? = null
