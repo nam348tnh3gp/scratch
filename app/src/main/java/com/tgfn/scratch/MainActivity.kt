@@ -38,7 +38,7 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     /** Một tab = một TerminalSession + nút tab. */
-    private class Tab(val id: Int, val session: TerminalSession, val button: Button)
+    private class Tab(val id: Int, val label: String, val session: TerminalSession, val button: Button)
 
     private val tabs = mutableListOf<Tab>()
     private var current: Tab? = null
@@ -387,11 +387,15 @@ class MainActivity : AppCompatActivity() {
         override fun onTitleChanged(changedSession: TerminalSession) {}
 
         override fun onSessionFinished(finishedSession: TerminalSession) {
-            // Giống Termux: shell đã in "[Process completed ... - press Enter]"; Enter sẽ đóng tab.
+            // Giống Termux: shell đã in "[Process completed (code N) - press Enter]"; Enter sẽ đóng tab
+            // (nếu là tab cuối cùng thì đóng cả app, xem getSessionFinishedHint).
             tabs.firstOrNull { it.session === finishedSession }?.let {
-                it.button.text = "sh ${it.id} ✓"
+                it.button.text = "${it.label} ✓"
             }
         }
+
+        override fun getSessionFinishedHint(finishedSession: TerminalSession): String =
+            SessionStore.finishHint(finishedSession)
 
         override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
             if (text.isNullOrEmpty()) return
@@ -456,9 +460,9 @@ class MainActivity : AppCompatActivity() {
         override fun copyModeChanged(copyMode: Boolean) {}
 
         override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
-            // Shell đã thoát: Enter đóng tab (giống Termux).
+            // Shell đã thoát: Enter đóng tab (giống Termux); đóng tab cuối cùng thì thoát luôn app.
             if (keyCode == KeyEvent.KEYCODE_ENTER && !session.isRunning) {
-                tabs.firstOrNull { it.session === session }?.let { closeTab(it) }
+                tabs.firstOrNull { it.session === session }?.let { closeTab(it, exitIfLast = true) }
                 return true
             }
             return false
@@ -903,7 +907,7 @@ exit 1
             Toast.makeText(this, "Tối đa $MAX_SESSIONS phiên", Toast.LENGTH_SHORT).show()
             return
         }
-        val id = SessionStore.nextId++
+        val id = SessionStore.allocateId()
 
         // Shell tương tác (mksh của Android) chạy trên PTY thật; ENV trỏ tới ~/.mkshrc.
         val shellPath = loginShell()
@@ -937,7 +941,7 @@ exit 1
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { rightMargin = 6 }
         }
-        val tab = Tab(id, session, button)
+        val tab = Tab(id, label, session, button)
         button.setOnClickListener { selectTab(tab) }
         button.setOnLongClickListener {
             confirmClose(tab)
@@ -961,7 +965,7 @@ exit 1
         for (entry in saved) {
             entry.session.updateTerminalSessionClient(sessionClient)
             val tab = attachTab(entry.id, entry.label, entry.session)
-            if (!entry.session.isRunning) tab.button.text = "sh ${entry.id} ✓"
+            if (!entry.session.isRunning) tab.button.text = "${entry.label} ✓"
         }
         selectTab(tabs.firstOrNull { it.id == SessionStore.currentId } ?: tabs.last())
         notifySessions()
@@ -985,20 +989,29 @@ exit 1
 
     private fun confirmClose(tab: Tab) {
         AlertDialog.Builder(this)
-            .setTitle("Đóng sh ${tab.id}?")
+            .setTitle("Đóng ${tab.label}?")
             .setMessage("Tiến trình shell của phiên này sẽ bị dừng.")
             .setPositiveButton("Đóng") { _, _ -> closeTab(tab) }
             .setNegativeButton("Hủy", null)
             .show()
     }
 
-    private fun closeTab(tab: Tab) {
+    /**
+     * Đóng một tab. Tab cuối cùng: nếu [exitIfLast] (bấm Enter sau khi shell đã thoát, giống Termux) thì đóng cả app,
+     * ngược lại (giữ tab bấm nút đóng) thì mở sẵn một phiên mới để luôn có ít nhất một tab.
+     */
+    private fun closeTab(tab: Tab, exitIfLast: Boolean = false) {
         val idx = tabs.indexOf(tab)
         if (idx < 0) return
         tab.session.finishIfRunning()
         tabs.removeAt(idx)
         SessionStore.entries.removeAll { it.session === tab.session }
         tabStrip.removeView(tab.button)
+        if (tabs.isEmpty() && exitIfLast) {
+            current = null
+            exitApp()
+            return
+        }
         notifySessions()
         if (tabs.isEmpty()) {
             // Luôn giữ ít nhất một phiên.
@@ -1007,6 +1020,13 @@ exit 1
         } else if (current === tab) {
             selectTab(tabs[minOf(idx, tabs.size - 1)])
         }
+    }
+
+    /** Như nút Exit trên thông báo: dừng dịch vụ nền (xoá thông báo, nhả wake lock) rồi đóng app. */
+    private fun exitApp() {
+        SessionStore.killAll()
+        ScratchService.stop(this)
+        finishAndRemoveTask()
     }
 
     /** Cập nhật thông báo "Scratch - N sessions" (và bật dịch vụ nền ở lần gọi đầu). */

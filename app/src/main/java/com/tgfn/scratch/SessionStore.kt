@@ -16,8 +16,23 @@ object SessionStore {
 
     val entries = mutableListOf<Entry>()
 
-    /** Số hiệu tab kế tiếp (tăng dần suốt vòng đời tiến trình). */
-    var nextId = 1
+    /**
+     * Số hiệu tab cho phiên mới: số nhỏ nhất chưa có tab nào dùng. Tab đã đóng trả số của nó về kho, nên có bash 1 và bash 3
+     * rồi mở tab mới sẽ là bash 2 (trước đây số tăng mãi nên nhảy sang bash 4).
+     */
+    fun allocateId(): Int {
+        var id = 1
+        while (entries.any { it.id == id }) id++
+        return id
+    }
+
+    /**
+     * Gợi ý hiện cuối dòng "[Process completed ... - <gợi ý>]" khi một shell thoát: nếu đây là tab cuối cùng thì Enter sẽ
+     * đóng cả app (giống Termux), còn không thì Enter chỉ đóng tab đó.
+     */
+    fun finishHint(session: TerminalSession): String =
+        if (entries.size <= 1 && (entries.isEmpty() || entries[0].session === session)) "press Enter to close app"
+        else "press Enter"
 
     /** Tab đang chọn lần cuối, để mở lại đúng tab. */
     var currentId = -1
@@ -26,7 +41,6 @@ object SessionStore {
     fun killAll() {
         entries.forEach { it.session.finishIfRunning() }
         entries.clear()
-        nextId = 1
         currentId = -1
     }
 
@@ -35,6 +49,7 @@ object SessionStore {
         override fun onTextChanged(changedSession: TerminalSession) {}
         override fun onTitleChanged(changedSession: TerminalSession) {}
         override fun onSessionFinished(finishedSession: TerminalSession) {}
+        override fun getSessionFinishedHint(finishedSession: TerminalSession): String = finishHint(finishedSession)
         override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {}
         override fun onPasteTextFromClipboard(session: TerminalSession?) {}
         override fun onBell(session: TerminalSession) {}

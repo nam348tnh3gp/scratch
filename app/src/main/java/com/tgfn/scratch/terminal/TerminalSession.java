@@ -358,7 +358,7 @@ public final class TerminalSession extends TerminalOutput {
                     // Negated signal.
                     exitDescription += " (signal " + (-exitCode) + ")";
                 }
-                exitDescription += " - press Enter]";
+                exitDescription += " - " + mClient.getSessionFinishedHint(TerminalSession.this) + "]";
 
                 byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
                 mEmulator.append(bytesToWrite, bytesToWrite.length);

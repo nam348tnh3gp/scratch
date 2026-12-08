@@ -16,6 +16,15 @@ public interface TerminalSessionClient {
 
     void onSessionFinished(@NonNull TerminalSession finishedSession);
 
+    /**
+     * Phần chữ cuối dòng "[Process completed ... - {hint}]" in vào terminal khi shell thoát,
+     * ví dụ "press Enter" hoặc "press Enter to close app" (khi đây là tab cuối cùng).
+     */
+    @NonNull
+    default String getSessionFinishedHint(@NonNull TerminalSession finishedSession) {
+        return "press Enter";
+    }
+
     void onCopyTextToClipboard(@NonNull TerminalSession session, String text);
 
     void onPasteTextFromClipboard(@Nullable TerminalSession session);
