@@ -99,9 +99,10 @@ jobs:
           /usr/lib/llvm-21/bin/llvm-config --version
           rustup --version
 
-      # rust cần gói clang (header LLVM + libLLVM + llvm-config) đã dựng sẵn: lấy từ release thay vì dựng lại clang cả giờ trong job này.
-      - name: Lấy gói phụ thuộc của rust từ release (khi dựng rust)
-        if: contains(inputs.packages, 'rust')
+      # rust cần gói clang (header LLVM + libLLVM + llvm-config) đã dựng sẵn, golang cũng phụ thuộc clang (cgo):
+      # lấy từ release thay vì dựng lại clang cả giờ trong job này.
+      - name: Lấy gói phụ thuộc của rust/golang từ release (khi dựng rust hoặc golang)
+        if: contains(inputs.packages, 'rust') || contains(inputs.packages, 'golang')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
