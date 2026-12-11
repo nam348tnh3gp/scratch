@@ -17,6 +17,7 @@ pkg_configure() {
   command -v cmake >/dev/null && command -v ninja >/dev/null || die "clang: cần cmake và ninja trên máy build"
   local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}" abi triple host="$WORK/host"
   local toolchain_file
+  local -a extra=()
 
   # Tự tìm file toolchain cmake của NDK (không hardcode path)
   toolchain_file=$(find "$ndk" -name "android.toolchain.cmake" -type f 2>/dev/null | head -n1 || true)
@@ -29,6 +30,14 @@ pkg_configure() {
     i686)    abi=x86;         triple="i686-unknown-linux-android$ANDROID_API"; _tarch=X86 ;;
     x86_64)  abi=x86_64;      triple="x86_64-unknown-linux-android$ANDROID_API"; _tarch=X86 ;;
     *) die "clang: kiến trúc không hỗ trợ: $ARCH" ;;
+  esac
+
+  # Máy 32-bit (arm, i686): làm như libllvm của Termux (build.sh: TERMUX_ARCH_BITS == 32).
+  #  - LLVM_FORCE_SMALLFILE_FOR_ANDROID: không đặt _FILE_OFFSET_BITS=64 (bionic 32-bit không hợp với nó).
+  #  - CROSS_TOOLCHAIN_FLAGS_LLVM_NATIVE: truyền LLVM_NATIVE_TOOL_DIR cả cho bản NATIVE mà LLVM tự cấu hình lúc ninja chạy,
+  #    để nó dùng tblgen đã dựng ở trên thay vì tự dựng lại.
+  case "$ARCH" in
+    arm|i686) extra+=(-DLLVM_FORCE_SMALLFILE_FOR_ANDROID=on "-DCROSS_TOOLCHAIN_FLAGS_LLVM_NATIVE=-DLLVM_NATIVE_TOOL_DIR=$host/bin") ;;
   esac
 
   # 1) công cụ tblgen chạy trên máy build (host)
@@ -53,6 +62,7 @@ pkg_configure() {
     -DLLVM_MIN_TBLGEN="$host/bin/llvm-min-tblgen" \
     -DCLANG_TABLEGEN="$host/bin/clang-tblgen" \
     -DLLVM_NATIVE_TOOL_DIR="$host/bin" \
+    "${extra[@]}" \
     -DCROSS_TOOLCHAIN_FLAGS_NATIVE="-DCMAKE_C_COMPILER=gcc;-DCMAKE_CXX_COMPILER=g++" \
     -DLLVM_HOST_TRIPLE="$triple" -DLLVM_DEFAULT_TARGET_TRIPLE="$triple" -DLLVM_TARGET_ARCH="$_tarch" \
     -DLLVM_ENABLE_PROJECTS='clang;lld' -DLLVM_TARGETS_TO_BUILD='AArch64;ARM;X86' \
@@ -71,10 +81,17 @@ pkg_configure() {
     || die "clang: cấu hình thất bại"
 }
 
-pkg_make() { ninja -C "$BUILD_DIR" -j"$JOBS" || die "clang: ninja thất bại"; }
+# Chạy ninja mà không mang biến môi trường của đích (CC/CFLAGS/... do env.sh đặt). Lý do: LLVM cross-build tự cấu hình thư mục
+# build/NATIVE (công cụ chạy trên máy build, dùng gcc) NGAY LÚC ninja chạy, và CMake lấy CFLAGS trong môi trường làm cờ gốc
+# cho lần cấu hình đầu tiên. Nên cờ của đích (arm: -march=armv7-a -mfpu=neon -mfloat-abi=softfp -mthumb; i686: -march=i686
+# -msse3 ...) lọt vào gcc của máy host và gcc từ chối biên dịch ("Configuring NATIVE LLVM... FAILED"). aarch64 không lỗi vì
+# cờ chỉ là -Os -fPIC. Bước cấu hình ở trên đã tự bỏ các biến này nên cờ của bản đích không bị ảnh hưởng.
+_host_env() { env -u CC -u CXX -u AR -u RANLIB -u NM -u STRIP -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS "$@"; }
+
+pkg_make() { _host_env ninja -C "$BUILD_DIR" -j"$JOBS" || die "clang: ninja thất bại"; }
 
 pkg_make_install() {
-  DESTDIR="$STAGE" ninja -C "$BUILD_DIR" install || die "clang: ninja install thất bại"
+  _host_env DESTDIR="$STAGE" ninja -C "$BUILD_DIR" install || die "clang: ninja install thất bại"
 }
 
 pkg_post_install() {   # cwd = $STAGE$SCRATCH_PREFIX
