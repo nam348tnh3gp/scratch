@@ -353,7 +353,8 @@ class MainActivity : AppCompatActivity() {
         env["NATIVE_LIB"] = nativeLibDir
         env["BUSYBOX_BIN"] = busyboxLinkPath
         env["PATH"] = "$hardPrefix/bin:$hardPrefix/sbin:/system/bin:/system/xbin"
-        env["LD_LIBRARY_PATH"] = "$nativeLibDir:$hardPrefix/lib"
+        // Android 7+ package binaries use DT_RUNPATH; a global library path can shadow system libraries.
+        env.remove("LD_LIBRARY_PATH")
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["LANG"] = "en_US.UTF-8"

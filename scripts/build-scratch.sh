@@ -138,7 +138,6 @@ write_if_missing "$ROOTFS/etc/profile" << EOF
 export HOME=/root
 export PREFIX="$APP_PREFIX"
 export PATH="$APP_PREFIX/bin:$APP_PREFIX/sbin:/bin:/sbin:/usr/bin:/usr/sbin"
-export LD_LIBRARY_PATH="$APP_PREFIX/lib"
 export TERM=xterm-256color
 export PS1='scratch:\w\$ '
 EOF
