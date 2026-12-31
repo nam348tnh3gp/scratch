@@ -1,0 +1,94 @@
+#!/bin/sh
+# scratch-chroot: dựng một chroot (bằng proot) có cấu trúc thư mục Linux thông thường (/bin /etc /usr /lib /tmp /var...)
+# ngay trong app, để chạy chương trình dùng đường dẫn cứng. Dựa trên termux-chroot của Termux.
+
+SCRIPTNAME=scratch-chroot
+PREFIX=@SCRATCH_PREFIX@
+
+show_usage () {
+	echo "Usage: $SCRIPTNAME [command]"
+	echo "$SCRIPTNAME: dựng chroot mô phỏng hệ thống tệp Linux thông thường"
+	echo ""
+	echo "Chạy lệnh trong chroot có các thư mục /bin, /etc, /usr... (trỏ vào $PREFIX)."
+	echo "Không có tham số thì chạy shell mặc định. Đặt SCRATCH_CHROOT_SHELL=/bin/zsh để đổi shell."
+	exit 0
+}
+
+while getopts :h option
+do
+	case "$option" in
+		h) show_usage;;
+		?) echo "$SCRIPTNAME: illegal option -$OPTARG"; exit 1;
+	esac
+done
+shift $(($OPTIND-1))
+
+# Kết thúc các tiến trình con khi thoát để khỏi treo.
+ARGS="--kill-on-exit"
+
+# Để /system/bin/linker(64) được tìm thấy:
+ARGS="$ARGS -b /system:/system"
+
+# Một số máy cần /vendor.
+if [ -d /vendor ]; then ARGS="$ARGS -b /vendor:/vendor"; fi
+
+# /data gồm cả $PREFIX và $HOME để các chương trình dùng đường dẫn cứng vẫn chạy.
+ARGS="$ARGS -b /data:/data"
+
+# Thư mục nhị phân của Magisk (nếu có) để root hoạt động.
+if [ -d /sbin ] && [ -d /root ]; then
+	ARGS="$ARGS -b /sbin:/sbin -b /root:/root"
+fi
+
+# Android 10 cần /apex cho /system/bin/linker.
+if [ -d /apex ]; then
+	ARGS="$ARGS -b /apex:/apex"
+fi
+
+# Android 11.
+if [ -e "/linkerconfig/ld.config.txt" ]; then
+	ARGS="$ARGS -b /linkerconfig/ld.config.txt:/linkerconfig/ld.config.txt"
+fi
+
+if [ -f /property_contexts ]; then
+	ARGS="$ARGS -b /property_contexts:/property_contexts"
+fi
+
+# Bộ nhớ trong / ngoài.
+if [ -d /storage ]; then
+	ARGS="$ARGS -b /storage:/storage"
+fi
+
+# Mô phỏng /usr và các thư mục chính.
+ARGS="$ARGS -b $PREFIX:/usr"
+for f in bin etc lib share tmp var; do
+	if [ -d "$PREFIX/$f" ]; then ARGS="$ARGS -b $PREFIX/$f:/$f"; fi
+done
+
+for f in dev proc; do
+	ARGS="$ARGS -b /$f:/$f"
+done
+
+# Thư mục làm việc mặc định là /home.
+ARGS="$ARGS --cwd=/home"
+
+# Gốc của hệ thống tệp: thư mục chứa usr và home.
+ARGS="$ARGS -r $PREFIX/.."
+
+# Shell mặc định.
+PROGRAM="${SCRATCH_CHROOT_SHELL:-}"
+if [ -z "$PROGRAM" ]; then
+	if [ -x "$PREFIX/bin/bash" ]; then PROGRAM=/bin/bash; else PROGRAM=/bin/sh; fi
+fi
+
+export HOME=/home
+
+if [ -z "$1" ]; then
+	ARGS="$ARGS $PROGRAM -l"
+	exec $PREFIX/bin/proot $ARGS
+else
+	# Chạy lệnh trực tiếp thì ở lại thư mục hiện tại thay vì /home.
+	ARGS="$ARGS --cwd=."
+	# Bọc bằng "sh -c" để các dạng như: scratch-chroot "make; make install" hay "VAR=1 ./configure" chạy được.
+	exec $PREFIX/bin/proot $ARGS sh -c "$*"
+fi
