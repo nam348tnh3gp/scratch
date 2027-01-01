@@ -57,7 +57,8 @@ pkg_configure() {
     -DCMAKE_TOOLCHAIN_FILE="$toolchain_file" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_API" -DANDROID_STL=c++_shared \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SCRATCH_PREFIX" \
-    -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384" -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-rpath,$SCRATCH_PREFIX/lib" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-rpath,$SCRATCH_PREFIX/lib" \
     -DLLVM_TABLEGEN="$host/bin/llvm-tblgen" \
     -DLLVM_MIN_TBLGEN="$host/bin/llvm-min-tblgen" \
     -DCLANG_TABLEGEN="$host/bin/clang-tblgen" \
