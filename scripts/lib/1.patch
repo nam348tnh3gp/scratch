@@ -1,0 +1,14 @@
+diff --git a/scripts/lib/env.sh b/scripts/lib/env.sh
+index 96d51af..xxxxxxxx 100644
+--- a/scripts/lib/env.sh
++++ b/scripts/lib/env.sh
+@@ -114,7 +114,8 @@ setup_arch() {
+   esac
+   CXXFLAGS="$CFLAGS"
+   # rpath cứng về prefix -> không cần LD_LIBRARY_PATH hay patchelf; page 16 KB cho Android mới.
+-  LDFLAGS="-L$DEPROOT/lib"
++  # Match Termux: do not retain libraries that are listed on the link command but unused.
++  LDFLAGS="-L$DEPROOT/lib -Wl,--as-needed"
+   if [ "$ARCH" = arm ]; then LDFLAGS="$LDFLAGS -march=armv7-a"; fi
+   if [ "$ARCH" != host ]; then
+     # Android NDK lld không cần --enable-new-dtags (GNU ld option).
